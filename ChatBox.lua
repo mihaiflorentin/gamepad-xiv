@@ -10,7 +10,8 @@ local _, ns = ...
 --
 -- Two modes, like FFXIV:
 -- Typing (Back's chat step, the game's Open Chat key (Enter), a click on the box): {PADLSHOULDER} /
---   {PADRSHOULDER} or Tab change tabs, {PADDUP} / {PADDDOWN} recall what you sent (the right stick
+--   {PADLSHOULDER} / {PADRSHOULDER} / {PADRSTICK} complete the last word from the ready-made messages, else
+--   open them (tabs change with the shoulders while browsing); Tab completes, else changes tab, {PADDUP} / {PADDDOWN} recall what you sent (the right stick
 --   doesn't scroll: it scrolled by accident), {PADRSTICK} opens the ready-made messages ({PAD1} adds one to the message and the menu
 --   stays open for more), {PAD3} erases, {PADDLEFT} / {PADDRIGHT} pick a quick reply that {PADLSTICK}
 --   adds at the cursor ({PAD1} too while nothing is typed), Enter or {PAD1} sends, {PAD4} opens the Chat
@@ -127,10 +128,11 @@ end
 
 -- Ready-made messages (the {PADRSTICK} menu, the quick replies) are never sent on their own: they go
 -- into the message being typed, here and in the Chat window (LfgFilter.lua), at the cursor (the end
--- while the box isn't focused) and a single space from the text around them. The box remembers it got
--- one (box.readyMade, forgotten when it is emptied), so sending puts the raid markers round the whole
--- message once (ns.ChatAPI.Decorate). False when it doesn't fit in the box's letters (255).
+-- while the box isn't focused) and a single space from the text around them. Each one goes between two
+-- marker icons (ns.ChatAPI.Mark), sent as raid markers (ns.ChatAPI.Outgoing). The box remembers it got
+-- one (box.readyMade, forgotten when it is emptied). False when it doesn't fit in the box's letters (255).
 local function Letters(text)
+	text = text:gsub("|T.-|t", "{rt3}") -- a marker icon goes out as {rtN}
 	return select(2, text:gsub("[^\128-\191]", ""))
 end
 
@@ -142,12 +144,69 @@ function ns.ChatErase(box)
 	if cursor <= 0 then
 		return
 	end
-	local start = Links.StartBefore(text:sub(1, cursor)) or cursor
+	local before = text:sub(1, cursor)
+	local start = Links.StartBefore(before) or (before:sub(-2) == "|t" and before:match("()|T[^|]*|t$")) or cursor
 	while start > 1 and text:byte(start) and text:byte(start) >= 0x80 and text:byte(start) < 0xC0 do
 		start = start - 1
 	end
 	box:SetText(text:sub(1, start - 1) .. text:sub(cursor + 1))
 	box:SetCursorPosition(start - 1)
+end
+
+-- Ready-made and completed messages put in the message being typed: one Backspace or {PAD3} right after
+-- one removes all of it, with the space after it. Forgotten once the box is empty.
+Line.pieces = {}
+function Line.AddPiece(text)
+	text = strtrim(text or "")
+	if text ~= "" then
+		Line.pieces[text] = true
+	end
+end
+-- Where the added message just before `cursor` starts (the text kept is text:sub(1, start)), or nil.
+function Line.PieceBefore(text, cursor)
+	local before = text:sub(1, cursor)
+	local best
+	for piece in pairs(Line.pieces) do
+		for _, tail in ipairs({ piece .. " ", piece }) do
+			if #before >= #tail and before:sub(-#tail) == tail then
+				local start = #before - #tail
+				-- The whole message, not the end of a longer word.
+				if (start == 0 or before:sub(start, start) == " ") and (not best or start < best) then
+					best = start
+				end
+			end
+		end
+	end
+	return best
+end
+-- {PAD3}: an added message whole, else one letter.
+function Line.Erase(box)
+	local text = box:GetText() or ""
+	local cursor = math.max(0, math.min(tonumber(box:GetCursorPosition()) or #text, #text))
+	local start = Line.PieceBefore(text, cursor)
+	if start then
+		box:SetText(text:sub(1, start) .. text:sub(cursor + 1))
+		box:SetCursorPosition(start)
+		return
+	end
+	ns.ChatErase(box)
+end
+-- Backspace: the box took one letter; when that was the end of an added message, the rest of it goes too.
+function Line.BackspacePiece(box)
+	local old, new = Line.lastText or "", box:GetText() or ""
+	local removed = #old - #new
+	if removed <= 0 or not next(Line.pieces) then
+		return
+	end
+	local cursor = tonumber(box:GetCursorPosition()) or #new
+	if old:sub(1, cursor) ~= new:sub(1, cursor) or old:sub(cursor + removed + 1) ~= new:sub(cursor + 1) then
+		return -- not one letter before the cursor
+	end
+	local start = Line.PieceBefore(old, cursor + removed)
+	if start and start < cursor then
+		box:SetText(old:sub(1, start) .. old:sub(cursor + removed + 1))
+		box:SetCursorPosition(start)
+	end
 end
 
 function ns.ChatInsert(box, text)
@@ -168,7 +227,7 @@ function ns.ChatInsert(box, text)
 	if max <= 0 then
 		max = 255
 	end
-	local count = tonumber(box.GetNumLetters and box:GetNumLetters()) or Letters(old)
+	local count = not old:find("|T", 1, true) and tonumber(box.GetNumLetters and box:GetNumLetters()) or Letters(old)
 	if count + Letters(lead .. text .. trail) > max then
 		return false
 	end
@@ -721,7 +780,7 @@ local function UpdateMacroKey()
 	end
 	local want = WantMacro()
 	if want then
-		local text = strtrim(input:GetText() or ""):sub(1, 255)
+		local text = strtrim(API().Outgoing and API().Outgoing(input:GetText() or "") or input:GetText() or ""):sub(1, 255)
 		if macroButton:GetAttribute("macrotext") ~= text then
 			macroButton:SetAttribute("macrotext", text)
 		end
@@ -830,6 +889,29 @@ function Line.ReadPad(on)
 			Log("combat pad:", tostring(key), name or "not the chat box's")
 			if button and Typing() then
 				button:Click("LeftButton", true)
+				-- Erase keeps erasing while {PAD3} is held, as out of combat (Repeat.lua's timing).
+				if name == "Erase" then
+					Line.eraseHeld, Line.eraseWait = true, 0.3
+				end
+			end
+		end)
+		Line.pad:SetScript("OnGamePadButtonUp", function(_, key)
+			if key == "PAD3" then
+				Line.eraseHeld = nil
+			end
+		end)
+		Line.pad:SetScript("OnUpdate", function(_, elapsed)
+			if not Line.eraseHeld then
+				return
+			end
+			if not Typing() or not Line.padOn then
+				Line.eraseHeld = nil
+				return
+			end
+			Line.eraseWait = Line.eraseWait - elapsed
+			if Line.eraseWait <= 0 then
+				Line.eraseWait = 0.09
+				Line.Erase(input)
 			end
 		end)
 	end
@@ -1040,6 +1122,22 @@ local MENU_ROWS = 12
 local ADDED_SECONDS = 1.5 -- how long "Added" shows in the menu
 local TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t"
 
+-- A space after a ready-made or completed message, so the next word can be typed straight away; the
+-- cursor goes past it. None when one is already there or the message is full.
+function Line.SpaceAfter()
+	local text = input:GetText() or ""
+	local at = math.max(0, math.min(tonumber(input:GetCursorPosition()) or #text, #text))
+	if text:sub(at + 1, at + 1) == " " then
+		input:SetCursorPosition(at + 1)
+		return
+	end
+	if Letters(text) >= 255 then
+		return
+	end
+	input:SetText(text:sub(1, at) .. " " .. text:sub(at + 1))
+	input:SetCursorPosition(at + 1)
+end
+
 -- A ready-made message ("<ask>": the group finder message) into the message being typed, at the cursor.
 local function AddToMessage(text, why)
 	local api = API()
@@ -1047,7 +1145,10 @@ local function AddToMessage(text, why)
 	if type(text) ~= "string" or strtrim(text) == "" then
 		return false
 	end
+	text = api.Mark and api.Mark(text, Target()) or text
 	if ns.ChatInsert(input, text) then
+		Line.AddPiece(text)
+		Line.SpaceAfter()
 		Log("added to the message:", why)
 		return true
 	end
@@ -1086,6 +1187,9 @@ local function MenuItems()
 	end
 	if menuState.kind == "messages" then
 		return TabKinds.Items()
+	end
+	if menuState.kind == "complete" then
+		return Line.completions or {}
 	end
 	if menuState.kind == "tabs" then
 		local shown = {}
@@ -1127,6 +1231,7 @@ local function DrawMenu()
 	menu.title:SetText(menuState.kind == "line" and (Line.title or "Options") or menuState.kind == "tabs" and "Channel tabs"
 		or menuState.kind == "messages" and ("Channels in " .. TabKinds.TabName(TabKinds.tab) .. "  |cff999999(new lines)|r")
 		or menuState.kind == "languages" and ("Languages" .. (IsInGroup() and "  |cff999999(only out of a group)|r" or ""))
+		or menuState.kind == "complete" and ("Messages starting with |cffffffff" .. tostring(Line.completeWord) .. "|r")
 		or menuState.group and phrases[menuState.group] and phrases[menuState.group].name or "Ready-made messages")
 	-- For a moment after {PAD1}: "Added" by the title and a tick on the message (or why it wasn't).
 	local added = menuState.added
@@ -1151,7 +1256,7 @@ local function DrawMenu()
 	end
 	menu:SetHeight(46 + math.min(#items, MENU_ROWS) * 20)
 	menu.hint:SetText(Buttons("{PADDUP}{PADDDOWN} Move   {PAD1} "
-		.. (menuState.kind == "line" and "Pick" or menuState.kind == "tabs" and (MenuItems()[menuState.index] or {}).verb or menuState.kind == "tabs" and "Tab on / off"
+		.. ((menuState.kind == "line" or menuState.kind == "complete") and "Pick" or menuState.kind == "tabs" and (MenuItems()[menuState.index] or {}).verb or menuState.kind == "tabs" and "Tab on / off"
 			or menuState.kind == "messages" and ((MenuItems()[menuState.index] or {}).own and "Always shown" or "Show / hide") or menuState.kind == "languages" and "Change" or menuState.group and "Add" or "Open")
 		.. "   {PAD2} Back", 13))
 end
@@ -1293,6 +1398,12 @@ local function MenuPick(index)
 		Draw()
 		return
 	end
+	if menuState.kind == "complete" then
+		menuState.kind = nil
+		Line.UseCompletion(item.value)
+		CloseMenu()
+		return
+	end
 	if menuState.kind == "messages" then
 		if not item.own then
 			TabKinds.Set(TabKinds.tab, item.value, not item.on)
@@ -1320,9 +1431,14 @@ local function MenuPick(index)
 		DrawMenu()
 		return
 	end
-	-- A message goes into what you are typing; the menu stays open for the next one.
+	-- A message goes into what you are typing, not sent, and the menu closes. One too long stays open, saying so.
 	local ok = AddToMessage(item.value, "message menu")
-	menuState.added = { group = menuState.group, index = index or menuState.index, at = GetTime(), failed = not ok }
+	if ok then
+		menuState.group = nil
+		CloseMenu()
+		return
+	end
+	menuState.added = { group = menuState.group, index = index or menuState.index, at = GetTime(), failed = true }
 	DrawMenu()
 	if C_Timer and C_Timer.After then
 		C_Timer.After(ADDED_SECONDS + 0.05, DrawMenu)
@@ -1330,7 +1446,8 @@ local function MenuPick(index)
 end
 
 local function MenuBack()
-	if menuState.kind == "tabs" or menuState.kind == "line" or menuState.kind == "languages" or menuState.kind == "messages" then
+	if menuState.kind == "tabs" or menuState.kind == "line" or menuState.kind == "languages" or menuState.kind == "messages"
+		or menuState.kind == "complete" then
 		menuState.kind = nil
 		CloseMenu()
 	elseif menuState.group then
@@ -1340,6 +1457,88 @@ local function MenuBack()
 	else
 		CloseMenu()
 	end
+end
+
+-- Completing the word before the cursor ({PADRSHOULDER} or Tab): the ready-made messages that start with it,
+-- ignoring case. One replaces the word; more open a menu to pick from. Nothing is sent.
+function Line.Complete()
+	if not Typing() then
+		return false
+	end
+	local text = input:GetText() or ""
+	local cursor = math.max(0, math.min(tonumber(input:GetCursorPosition()) or #text, #text))
+	local word = text:sub(1, cursor):match("(%S+)$")
+	if not word then
+		return false
+	end
+	local api, lower = API(), word:lower()
+	local items, seen = {}, {}
+	for _, group in ipairs(api.Phrases or {}) do
+		for _, phrase in ipairs(group) do
+			local full = api.ExpandPhrase and api.ExpandPhrase(phrase, Target()) or phrase
+			if type(full) == "string" then
+				full = strtrim(full)
+				local key = full:lower()
+				if #full > #word and key:sub(1, #lower) == lower and not seen[key] then
+					seen[key] = true
+					items[#items + 1] = { text = full, value = full }
+				end
+			end
+		end
+	end
+	if #items == 0 then
+		return false
+	end
+	Line.completeAt, Line.completeWord = cursor - #word, word
+	if #items == 1 then
+		Line.UseCompletion(items[1].value)
+		return true
+	end
+	Line.completions = items
+	menuState.group, menuState.index, menuState.kind = nil, 1, "complete"
+	menu:Show()
+	ApplyBindings()
+	DrawMenu()
+	Log("completing", word, #items, "matches")
+	return true
+end
+
+-- {PADLSHOULDER} (-1), {PADRSHOULDER} (1) or {PADRSTICK} (nil) while typing: the last word completed, or the
+-- ready-made messages when it has no match. With the list of matches open the shoulders move in it; any
+-- of them closes another menu.
+function Line.CompleteOrMenu(delta)
+	if MenuOpen() then
+		if menuState.kind == "complete" and delta then
+			MenuMove(delta)
+		else
+			menuState.kind = nil
+			CloseMenu()
+		end
+		return
+	end
+	if not Line.Complete() then
+		OpenMenu()
+	end
+end
+
+-- The picked message in place of the word, the cursor after it.
+function Line.UseCompletion(full)
+	full = API().Mark and API().Mark(full, Target()) or full
+	local text = input:GetText() or ""
+	local at = Line.completeAt or 0
+	local after = text:sub(at + #(Line.completeWord or "") + 1)
+	local new = text:sub(1, at) .. full .. after
+	if Letters(new) > 255 then
+		ns.Print("That doesn't fit: a chat message holds 255 letters.")
+		return
+	end
+	input:SetText(new)
+	input:SetCursorPosition(at + #full)
+	input.readyMade = true
+	Line.AddPiece(full)
+	Line.SpaceAfter()
+	Log("completed", Line.completeWord, "->", full)
+	Draw()
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1720,12 +1919,9 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Sending
 
--- A message with ready-made ones in it goes out between the raid markers, once (LfgFilter.lua's rules).
-local function Decorated(target, text)
-	if input.readyMade == true and API().Decorate then
-		return API().Decorate(text, target)
-	end
-	return text
+-- The box's text as sent: the marker icons round ready-made messages as raid markers (LfgFilter.lua's rules).
+local function Outgoing(target, text)
+	return API().Outgoing and API().Outgoing(text, target) or text
 end
 
 local function Send()
@@ -1768,7 +1964,7 @@ local function Send()
 			Draw()
 			return
 		end
-		if API().Send(target, Decorated(target, message), "chat box command") then
+		if API().Send(target, Outgoing(target, message), "chat box command") then
 			Remember(text)
 			if current == "all" then
 				allTarget = target
@@ -1785,7 +1981,7 @@ local function Send()
 		ns.Print("No whispers yet: type /w name and the message.")
 		return
 	end
-	if API().Send(target, Decorated(target, text), "chat box") then
+	if API().Send(target, Outgoing(target, text), "chat box") then
 		Remember(text)
 		input:SetText("")
 		input:ClearFocus()
@@ -2224,17 +2420,17 @@ function Draw()
 	end
 	local hint, short
 	if typing and InCombatLockdown() then
-		hint = "|cffff8080In combat|r   {PADLSHOULDER}{PADRSHOULDER} Tab   {PADRSTICK} Ready-made messages   {PAD3} Erase   {PAD1} Send   {PAD2} Stop typing"
+		hint = "|cffff8080In combat|r   {PADLSHOULDER}{PADRSHOULDER}{PADRSTICK} Complete / messages   {PAD3} Erase   {PAD1} Send   {PAD2} Stop typing"
 	elseif typing then
 		-- The main keys only, in one line: D-pad up / down (sent lines) and the right stick (scroll) are in the
 		-- Chat setting's tip, as the stick has no icon of its own.
 		-- {PAD1} with nothing typed puts the quick reply in.
 		local cross = macroBound and "Run" or strtrim(input:GetText() or "") == "" and "Add reply" or "Send"
 		local channel = (current == "all" or #(Line.TabTargets(current) or {}) > 1) and "{PADLTRIGGER}{PADRTRIGGER} Channel   " or ""
-		hint = "{PADLSHOULDER}{PADRSHOULDER} Tab   " .. channel .. "{PADRSTICK} Ready-made messages   {PAD3} Erase   {PAD1} " .. cross
+		hint = "{PADLSHOULDER}{PADRSHOULDER}{PADRSTICK} Complete / messages   " .. channel .. "{PAD3} Erase   {PAD1} " .. cross
 			.. "   {PAD4} Window   {PAD2} Browse"
 		-- Shorter for a narrow box, but still with the All tab's channel keys.
-		short = "{PADLSHOULDER}{PADRSHOULDER} Tab   " .. channel .. "{PADRSTICK} Messages   {PAD1} " .. cross .. "   {PAD2} Browse"
+		short = "{PADLSHOULDER}{PADRSHOULDER}{PADRSTICK} Messages   " .. channel .. "{PAD1} " .. cross .. "   {PAD2} Browse"
 	elseif browsing then
 		hint = "{PADLSHOULDER}{PADRSHOULDER} Tab   " .. (OnWhispers() and "{PADDLEFT}{PADDRIGHT} Players   " or "")
 			.. "{PADDUP}{PADDDOWN} Scroll   {PAD3} Options   {PAD1} Type   {PAD2} Close"
@@ -3184,9 +3380,14 @@ local function Create()
 			Send()
 		end
 	end)
-	input:SetScript("OnTextChanged", function(self)
+	input:SetScript("OnTextChanged", function(self, userInput)
+		if userInput then
+			Line.BackspacePiece(self)
+		end
+		Line.lastText = self:GetText() or ""
 		if (self:GetText() or "") == "" then
 			self.readyMade = nil
+			wipe(Line.pieces)
 		end
 		UpdateMacroKey()
 		Draw()
@@ -3196,7 +3397,12 @@ local function Create()
 		self:ClearFocus()
 	end)
 	input:SetScript("OnTabPressed", function()
-		Step(IsShiftKeyDown() and -1 or 1)
+		-- Tab completes the word before the cursor; with nothing to complete it changes tab, as before.
+		if MenuOpen() and menuState.kind == "complete" then
+			MenuMove(IsShiftKeyDown() and -1 or 1)
+		elseif IsShiftKeyDown() or not Line.Complete() then
+			Step(IsShiftKeyDown() and -1 or 1)
+		end
 	end)
 	input:SetScript("OnEditFocusGained", function()
 		mode = "typing"
@@ -3254,8 +3460,22 @@ local function Create()
 	end
 
 	local actions = {
-		Prev = function() if not MenuOpen() then Step(-1) end end,
-		Next = function() if not MenuOpen() then Step(1) end end,
+		-- While typing, {PADLSHOULDER} / {PADRSHOULDER} / {PADRSTICK} complete the last word, else open the
+		-- ready-made messages; tabs change with them only while browsing.
+		Prev = function()
+			if Typing() then
+				Line.CompleteOrMenu(-1)
+			elseif not MenuOpen() then
+				Step(-1)
+			end
+		end,
+		Next = function()
+			if Typing() then
+				Line.CompleteOrMenu(1)
+			elseif not MenuOpen() then
+				Step(1)
+			end
+		end,
 		Send = function()
 			if MenuOpen() then
 				MenuPick()
@@ -3270,14 +3490,8 @@ local function Create()
 				StopTyping(true)
 			end
 		end,
-		Phrases = function()
-			if MenuOpen() then
-				CloseMenu()
-			else
-				OpenMenu()
-			end
-		end,
-		Erase = function() ns.ChatErase(input) end,
+		Phrases = function() Line.CompleteOrMenu(nil) end,
+		Erase = function() Line.Erase(input) end,
 		AddReply = AddReply,
 		ReplyPrev = function() if API().ReplyIndex then API().ReplyIndex(-1) end Draw() end,
 		ReplyNext = function() if API().ReplyIndex then API().ReplyIndex(1) end Draw() end,
@@ -3330,7 +3544,7 @@ local function Create()
 		return current
 	end
 	local held = { Up = MenuOrSent, Down = MenuOrSent, ReplyPrev = true, ReplyNext = true, ScrollUp = Showing, ScrollDown = Showing,
-		BrowseUp = BrowseWhat, BrowseDown = BrowseWhat, BrowseLeft = true, BrowseRight = true }
+		BrowseUp = BrowseWhat, BrowseDown = BrowseWhat, BrowseLeft = true, BrowseRight = true, Erase = true }
 	for name, action in pairs(actions) do
 		local button = CreateFrame("Button", BUTTON .. name, box)
 		local function OnClick()

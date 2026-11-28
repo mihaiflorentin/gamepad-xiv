@@ -118,7 +118,7 @@ ns.DEFAULTS = {
 	lfgConfirm = true, -- ask before that whisper is sent (before lfgAsk; read once to set it)
 	lfgAsk = "ask", -- {PAD1} on a group: "ask" first, "send" the whisper, or "chat" opens LFG Filter's chat
 	changelogShow = "update", -- the changelog after an update: "update" (once after each) or "never"
-	chatIcons = true, -- ready-made chat messages go out between raid marker icons
+	chatMarker = 3, -- the raid marker ready-made chat messages go out between (1-8, the diamond), 0 for none
 	chatUI = "gxiv", -- "game" (the game's chat) or "gxiv" (the Chat window, with a feed where the game's chat was)
 	lfgChatLines = 100, -- LFG Filter: chat lines kept per conversation
 	lfgChatKeep = "month", -- LFG Filter: how long chat is kept: "day", "week", "month" or "never"
@@ -914,6 +914,11 @@ local function InitDB()
 	if GamepadXIVDB.lfgAsk == nil and GamepadXIVDB.lfgConfirm == false then
 		GamepadXIVDB.lfgAsk = "send"
 	end
+	-- "Controller icons on ready-made messages" became the Message marker choice (none when it was off).
+	if GamepadXIVDB.chatMarker == nil and GamepadXIVDB.chatIcons == false then
+		GamepadXIVDB.chatMarker = 0
+	end
+	GamepadXIVDB.chatIcons = nil
 	for key, value in pairs(ns.DEFAULTS) do
 		if GamepadXIVDB[key] == nil then
 			GamepadXIVDB[key] = (type(value) == "table") and {} or value

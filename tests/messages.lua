@@ -69,14 +69,20 @@ Check("SendPhrase is gone", api.SendPhrase, nil)
 
 -- The whole message between the markers, once; not in public channels, not with the setting off, and
 -- as typed when the markers would take it past 255.
-ns.db.chatIcons = true
-Check("marked", api.Decorate("Hello! ASK MESSAGE", "Someone-Realm"), "{rt3} Hello! ASK MESSAGE {rt3}")
-Check("marked in party", api.Decorate("Pull!", "#PARTY"), "{rt3} Pull! {rt3}")
-Check("not in public channels", api.Decorate("WTS", "#CH:Trade"), "WTS")
-Check("too long for the markers", api.Decorate(string.rep("x", 250), "Someone-Realm"), string.rep("x", 250))
-Check("just fits the markers", api.Decorate(string.rep("x", 243), "Someone-Realm"), "{rt3} " .. string.rep("x", 243) .. " {rt3}")
-ns.db.chatIcons = false
-Check("setting off: as typed", api.Decorate("Hello!", "Someone-Realm"), "Hello!")
+ns.db.chatMarker = 3
+local I3 = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_3:0|t"
+Check("marked for the box", api.Mark(" Hello! ", "Someone-Realm"), I3 .. " Hello! " .. I3)
+Check("not marked in public channels", api.Mark("WTS", "#CH:Trade"), "WTS")
+local box = I3 .. " Hello! " .. I3 .. " " .. I3 .. " Pull! " .. I3 .. " ffd"
+Check("each message between its markers", api.Outgoing(box, "#PARTY"), "{rt3} Hello! {rt3} {rt3} Pull! {rt3} ffd")
+Check("typed text as it is", api.Outgoing("just typed", "#PARTY"), "just typed")
+Check("public channel: icons taken out", api.Outgoing(box, "#CH:Trade"), "Hello! Pull! ffd")
+Check("too long for the markers: taken out", api.Outgoing(I3 .. " " .. string.rep("x", 250) .. " " .. I3, "#PARTY"), string.rep("x", 250))
+ns.db.chatMarker = 8
+Check("the marker picked now", api.Outgoing(I3 .. " Hi " .. I3, "#PARTY"), "{rt8} Hi {rt8}")
+ns.db.chatMarker = 0
+Check("setting off: not marked", api.Mark("Hello!", "Someone-Realm"), "Hello!")
+Check("setting off: icons taken out", api.Outgoing(I3 .. " Hi " .. I3 .. " you", "#PARTY"), "Hi you")
 
 -- An empty saved list of quick replies falls back to the defaults.
 GamepadXIVAccountDB.chatQuickReplies = {}

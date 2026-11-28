@@ -177,6 +177,8 @@ local CHANNELS = { ["#SAY"] = { name = "Say", color = "ffffff", chatType = "SAY"
 	["#PARTY"] = { name = "Party", color = "aaaaff", chatType = "PARTY" },
 	["#SYSTEM"] = { name = "System", color = "ffff00", readOnly = true } }
 local sentTo = {}
+ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_3:0|t"
+ICON_FIND = "|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_%d:0|t"
 local ns = { db = { chatHighlightOwn = true, chatFade = 30 }, BUTTON_NAMES = {} }
 local printed = {}
 function ns.Print(text) printed[#printed + 1] = text end
@@ -202,10 +204,13 @@ ns.ChatAPI = {
 	end,
 	Send = function(name, text) sentTo[#sentTo + 1] = name .. ":" .. text; return true end,
 	ExpandPhrase = function(text) return text == "<ask>" and "ASK MSG" or text end,
-	Decorate = function(text, name)
-		if name:find("^#CH:") then return text end
-		local decorated = "{rt3} " .. text .. " {rt3}"
-		return #decorated <= 255 and decorated or text
+	Mark = function(text, name)
+		if not MARKERS_ON or (name and name:find("^#CH:")) then return text end
+		return ICON .. " " .. text .. " " .. ICON
+	end,
+	Outgoing = function(text, name)
+		if name and name:find("^#CH:") then return (text:gsub(ICON_FIND .. " ?", "")) end
+		return (text:gsub(ICON_FIND, "{rt3}"))
 	end,
 	Info = function(key)
 		if type(key) == "string" and key:find("^#TAB:") then return ns.ChatCustomTabInfo(key) end
@@ -217,7 +222,8 @@ ns.ChatAPI = {
 	Short = function(name) return name end,
 	Log = function() end,
 	Unread = function() return 0 end,
-	Phrases = { { name = "Greet", "Hello!", "<ask>", "Bye!" } }, QuickReplies = { "hi" },
+	Phrases = { { name = "Greet", "Hello!", "<ask>", "Bye!" }, { name = "Cheer", "Congrats!", "Congratulations on the level!", "bye now" } },
+	QuickReplies = { "hi" },
 	ReplyIndex = function() return 1 end,
 	OpenWindow = function() end,
 }
@@ -293,6 +299,17 @@ end
 local input
 local function Key(key) return GetBindingAction(key) end
 local function Type(text) input:SetText(text) end
+-- Changing tab: L1 / R1 while browsing, Tab / Shift-Tab while typing (L1 / R1 complete then).
+local function TabStep(delta)
+	if not input:HasFocus() then
+		Click(delta > 0 and "Next" or "Prev")
+		return
+	end
+	local shift = IsShiftKeyDown
+	IsShiftKeyDown = function() return delta < 0 end
+	input.scripts.OnTabPressed(input)
+	IsShiftKeyDown = shift
+end
 
 Check("LastWhisper is not a global", rawget(_G, "LastWhisper"), nil)
 Check("Draw is not a global", rawget(_G, "Draw"), nil)
@@ -407,7 +424,7 @@ Type("")
 -- Stops: All, Whispers (one stop, on the newest), the channels, Combat.
 local order = {}
 for _ = 1, 6 do
-	Click("Next")
+	TabStep(1)
 	order[#order + 1] = ns.ChatBoxActiveKey() or "-"
 end
 Check("stops in order", table.concat(order, " "), "Ann #SAY #PARTY - - Ann")
@@ -427,8 +444,8 @@ Click("BrowseDown")
 Check("browse: D-pad down keeps the player", Picked(), "Ann")
 Click("BrowseRight")
 Check("browse: D-pad right: the next player", Picked(), "Bob")
-Click("Next")
-Click("Prev")
+TabStep(1)
+TabStep(-1)
 Check("Whispers opens on the player picked last", Picked(), "Bob")
 Check("whispers column shown", GamepadXIVChatBoxWhispers:IsShown(), true)
 Check("whispers column: newest first", GamepadXIVChatBoxWhispers.rows[1].key, "Ann")
@@ -461,7 +478,7 @@ Check("sent to the picked whisper", sentTo[#sentTo], "Ann:hi Ann")
 ns.FocusChatBox()
 for _ = 1, 8 do
 	if ns.ChatBoxActiveKey() == "#PARTY" then break end
-	Click("Next")
+	TabStep(1)
 end
 Check("on Party", ns.ChatBoxActiveKey(), "#PARTY")
 Check("no whispers column on Party", GamepadXIVChatBoxWhispers:IsShown(), false)
@@ -479,10 +496,10 @@ Fire("PLAYER_ENTERING_WORLD")
 for i = 1, 310 do
 	ChatFrame2:AddMessage("hit " .. i, 1, 1, 1)
 end
-Click("Prev") -- Say
-Click("Prev") -- Bob? no: back through the stops to the last one
+TabStep(-1) -- Say
+TabStep(-1) -- Bob? no: back through the stops to the last one
 for _ = 1, 10 do
-	Click("Prev")
+	TabStep(-1)
 	if ns.ChatBoxActiveKey() == nil and GamepadXIVChatConversation:IsShown() then
 		break
 	end
@@ -528,15 +545,15 @@ Check("typing: L3 adds the quick reply", Key("PADLSTICK"), "CLICK GamepadXIVChat
 Check("quick reply line: Cross adds while empty", reply.text:find("{PAD1} Add", 1, true) ~= nil, true)
 Check("hint: Cross adds the reply while empty", GamepadXIVChatBox.hint.text:find("{PAD1} Add reply", 1, true) ~= nil, true)
 Click("Send")
-Check("Cross on empty: quick reply put in", input:GetText(), "hi")
+Check("Cross on empty: quick reply put in", input:GetText(), "hi ")
 Check("Cross on empty: nothing sent", #sentTo, sentBefore)
 Check("Cross on empty: still typing", input:HasFocus(), true)
 Check("quick reply line: L3 adds while typing", reply.text:find("{PADLSTICK} Add", 1, true) ~= nil, true)
 Check("hint: Cross sends with text", GamepadXIVChatBox.hint.text:find("{PAD1} Send", 1, true) ~= nil, true)
 Click("AddReply")
-Check("L3: added after a space", input:GetText(), "hi hi")
+Check("L3: added after a space", input:GetText(), "hi hi ")
 Click("Send")
-Check("send: marked once", sentTo[#sentTo], "Carol-Realm:{rt3} hi hi {rt3}")
+Check("send: marked once", sentTo[#sentTo], "Carol-Realm:hi hi")
 Check("send: typing stopped", input:HasFocus(), false)
 
 ns.FocusChatBox()
@@ -547,29 +564,36 @@ Click("Send")
 Check("menu: a category opened", menu.title.text, "Greet")
 Check("menu hint: Add in a category", menu.hint.text:find("{PAD1} Add", 1, true) ~= nil, true)
 Click("Send")
-Check("menu pick: put in", input:GetText(), "Hello!")
+Check("menu pick: put in, a space after", input:GetText(), "Hello! ")
 Check("menu pick: nothing sent", #sentTo, sentBefore + 1)
-Check("menu pick: menu stays open", menu:IsShown(), true)
-Check("menu pick: Added shown", menu.title.text:find("Added", 1, true) ~= nil, true)
+Check("menu pick: menu closed", menu:IsShown(), false)
+Check("menu pick: still typing", input:HasFocus(), true)
+Click("Phrases")
+Click("Send")
 Click("Down")
 Click("Send")
-Check("two picks: one space between", input:GetText(), "Hello! ASK MSG")
+Check("two picks: one space between", input:GetText(), "Hello! ASK MSG ")
+Click("Phrases")
+Click("Send")
 Run(menu.rows[3], "OnClick", "LeftButton")
-Check("a click adds too", input:GetText(), "Hello! ASK MSG Bye!")
+Check("a click adds too", input:GetText(), "Hello! ASK MSG Bye! ")
+Check("a click: menu closed", menu:IsShown(), false)
+Click("Phrases")
+Click("Send")
 Click("Back")
 Check("Circle: back to the categories", menu.title.text, "Ready-made messages")
 Click("Back")
 Check("Circle on the categories: closed", menu:IsShown(), false)
 Check("menu closed: still typing", input:HasFocus(), true)
 Click("Send")
-Check("several ready-made messages: one message, marked once", sentTo[#sentTo], "Carol-Realm:{rt3} Hello! ASK MSG Bye! {rt3}")
+Check("several ready-made messages: one message, marked once", sentTo[#sentTo], "Carol-Realm:Hello! ASK MSG Bye!")
 
 -- A command's message is marked too.
 ns.FocusChatBox()
 Type("/w Bob ")
 Click("AddReply")
 Click("Send")
-Check("whisper command with a quick reply: marked once", sentTo[#sentTo], "Bob:{rt3} hi {rt3}")
+Check("whisper command with a quick reply: marked once", sentTo[#sentTo], "Bob:hi")
 ns.FocusChatBox()
 Type("/w Carol-Realm")
 Click("Send")
@@ -845,7 +869,7 @@ input:ClearFocus()
 ns.FocusChatBox()
 for _ = 1, 12 do
 	if GamepadXIVChatFeed:IsShown() then break end
-	Click("Next")
+	TabStep(1)
 end
 Check("on All", GamepadXIVChatFeed:IsShown(), true)
 Type("/p hi party")
@@ -945,11 +969,11 @@ Type("")
 local function CountStops()
 	for _ = 1, 20 do
 		if GamepadXIVChatFeed:IsShown() then break end
-		Click("Next")
+		TabStep(1)
 	end
 	local n = 0
 	repeat
-		Click("Next")
+		TabStep(1)
 		n = n + 1
 	until GamepadXIVChatFeed:IsShown() or n > 20
 	return n
@@ -959,7 +983,7 @@ ns.SetChatTab("#SYSTEM", true)
 Check("System and loot adds a stop", CountStops(), withoutSystem + 1)
 local readOnlySends = 0
 for _ = 1, withoutSystem + 1 do
-	Click("Next")
+	TabStep(1)
 	if ns.ChatBoxActiveKey() == nil and not GamepadXIVChatFeed:IsShown() then
 		Type("from a read-only tab")
 		Click("Send")
@@ -1058,7 +1082,7 @@ ns.FocusChatBox()
 Type("")
 for _ = 1, 20 do
 	if GamepadXIVChatFeed:IsShown() then break end
-	Click("Next")
+	TabStep(1)
 end
 Click("Back")
 Click("Tabs")
@@ -1078,7 +1102,7 @@ ns.FocusChatBox()
 Type("")
 for _ = 1, 20 do
 	if ns.ChatBoxActiveKey() == "#SAY" then break end
-	Click("Next")
+	TabStep(1)
 end
 Check("on Say", ns.ChatBoxActiveKey(), "#SAY")
 Check("R2 bound on Say with General added", Key("PADRTRIGGER"), "CLICK GamepadXIVChatBoxChannelNext:LeftButton")
@@ -1094,7 +1118,7 @@ ns.ResetChatTabs()
 ns.FocusChatBox()
 for _ = 1, 20 do
 	if ns.ChatBoxActiveKey() == "#SAY" then break end
-	Click("Next")
+	TabStep(1)
 end
 Click("ChannelNext")
 Check("plain Say tab: the triggers do nothing", ns.ChatBoxActiveKey(), "#SAY")
@@ -1140,7 +1164,7 @@ ns.FocusChatBox()
 Type("")
 local onCrafting = false
 for _ = 1, 20 do
-	Click("Next")
+	TabStep(1)
 	if ns.ChatBoxActiveKey() == "#GUILD" then onCrafting = true break end
 end
 Check("on your tab: typing goes to Guild, the first it shows", onCrafting, true)
@@ -1221,6 +1245,124 @@ Type("hi from the pad")
 Click("Send")
 Check("Cross sends a message", sentTo[#sentTo], "#SAY:hi from the pad")
 
+
+-- Completing the last word ({PADRSHOULDER} or Tab) from the ready-made messages; nothing is sent.
+local sentBeforeComplete = #sentTo
+ns.FocusChatBox()
+Type("i cong")
+input.cursor = nil
+Click("Next")
+Check("R1: matches listed", menu:IsShown(), true)
+Check("R1: the word in the title", menu.title.text:find("cong", 1, true) ~= nil, true)
+Check("R1: two matches", menu.rows[2]:IsShown() and not menu.rows[3]:IsShown(), true)
+Click("Next")
+Click("Send")
+Check("pick: the word replaced, a space after", input:GetText(), "i Congratulations on the level! ")
+Check("pick: menu closed", menu:IsShown(), false)
+Check("pick: still typing", input:HasFocus(), true)
+Check("pick: nothing sent", #sentTo, sentBeforeComplete)
+Type("well BYE")
+input.cursor = nil
+input.scripts.OnTabPressed(input)
+Check("Tab: matches listed, any case", menu:IsShown(), true)
+Click("Back")
+Check("Circle: list closed", menu:IsShown(), false)
+Check("Circle: word kept", input:GetText(), "well BYE")
+Type("see ASK")
+input.cursor = nil
+input.scripts.OnTabPressed(input)
+Check("one match: put in straight away", input:GetText(), "see ASK MSG ")
+Check("one match: no list", menu:IsShown(), false)
+local keyBefore = ns.ChatBoxActiveKey()
+Type("zzz")
+input.cursor = nil
+Click("Next")
+Check("no match: R1 opens the ready-made messages", menu:IsShown() and menu.title.text, "Ready-made messages")
+Check("typing: R1 doesn't change tab", ns.ChatBoxActiveKey(), keyBefore)
+Click("Prev")
+Check("L1 closes the messages", menu:IsShown(), false)
+Click("Prev")
+Check("no match: L1 opens them too", menu:IsShown(), true)
+Click("Phrases")
+Check("R3 closes them", menu:IsShown(), false)
+Type("i cong")
+input.cursor = nil
+Click("Phrases")
+Check("R3 completes too", menu:IsShown() and menu.title.text:find("cong", 1, true) ~= nil, true)
+Click("Prev")
+Check("L1 moves in the list", menu.rows[2].bg:IsShown(), true)
+Click("Phrases")
+Check("R3 closes the list", menu:IsShown(), false)
+Type("i cong")
+input.cursor = nil
+Click("Prev")
+Check("L1 completes too", menu:IsShown(), true)
+Click("Back")
+Type("")
+Click("Back")
+Check("browsing", input:HasFocus(), false)
+Click("Next")
+Click("Type")
+Check("browsing: R1 changes tab", ns.ChatBoxActiveKey() ~= keyBefore, true)
+Type("")
+Click("Back")
+Click("Back")
+
+-- One Square or Backspace right after an added message removes all of it.
+local function Backspace()
+	local text, at = input:GetText(), input:GetCursorPosition()
+	input.text = text:sub(1, at - 1) .. text:sub(at + 1)
+	input.cursor = at - 1
+	input.scripts.OnTextChanged(input, true)
+end
+ns.FocusChatBox()
+Type("ok cong")
+input.cursor = nil
+Click("Next")
+Click("Send")
+Check("completed", input:GetText(), "ok Congrats! ")
+Click("Erase")
+Check("Square: the whole message goes", input:GetText(), "ok ")
+Click("Erase")
+Check("Square again: one letter", input:GetText(), "ok")
+Type("")
+Click("Phrases")
+Click("Send")
+Click("Send")
+Check("from the menu", input:GetText(), "Hello! ")
+input.scripts.OnTextChanged(input, false) -- the box's text as last seen
+Backspace()
+Check("Backspace: the whole message goes", input:GetText(), "")
+Type("say Hello! there")
+input.scripts.OnTextChanged(input, false)
+input.cursor = 10
+Backspace()
+Check("typed by hand, not added: one letter", input:GetText(), "say Hello there")
+Type("")
+-- With a marker picked, each added message goes between its own two icons; typed text stays outside.
+MARKERS_ON = true
+Click("Phrases")
+Click("Send")
+Click("Send")
+Check("markers: round the message in the box", input:GetText(), ICON .. " Hello! " .. ICON .. " ")
+input:Insert("fdsf")
+Click("Erase")
+Click("Erase")
+Click("Erase")
+Click("Erase")
+Click("Erase")
+Check("markers: Square after it takes the whole message", input:GetText(), "")
+Type("a " .. ICON)
+input.cursor = nil
+ns.ChatErase(input)
+Check("markers: Square takes a whole icon", input:GetText(), "a ")
+Type("x " .. ICON .. " Hello! " .. ICON .. " y")
+Click("Send")
+Check("markers: sent as raid markers round each message", sentTo[#sentTo]:match(":(.*)$"), "x {rt3} Hello! {rt3} y")
+MARKERS_ON = nil
+Type("")
+Click("Back")
+Click("Back")
 
 if fails > 0 then
 	print("chatbox: " .. fails .. " FAILED")

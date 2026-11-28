@@ -97,14 +97,40 @@ end
 -- Ready-made messages go out between raid marker codes standing in for the controller: the diamond for
 -- the D-pad, on both sides. Every client turns {rtN}
 -- into the marker icon, so players without the addon see them; chat can't carry other pictures.
-local Markers = { before = "{rt3}", after = "{rt3}" } -- one local: the file is near Lua's 200
-function Markers.Decorate(text, name)
-	-- Not in public channels (General, Trade), where the game may not show markers.
-	if not (ns.db and ns.db.chatIcons) or not text or text == "" or (name and name:find("^#CH:")) then
+local Markers = { NAMES = { "Star", "Circle", "Diamond", "Triangle", "Moon", "Square", "Cross", "Skull" } } -- one local: the file is near Lua's 200
+-- The marker picked in the settings (1-8), or nil for none.
+function Markers.Index()
+	local index = tonumber(ns.db and ns.db.chatMarker)
+	return index and index >= 1 and index <= 8 and math.floor(index) or nil
+end
+-- Each ready-made message goes into the box between two marker icons (|T...|t, shown there as the
+-- marker); sending turns them into {rtN}, which every client shows as the marker. Not in public
+-- channels (General, Trade), where the game may not show markers.
+Markers.ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_%d:0|t"
+Markers.FIND = "|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_%d:0|t"
+function Markers.Mark(text, name)
+	local index = Markers.Index()
+	if not index or type(text) ~= "string" or strtrim(text) == "" or (name and name:find("^#CH:")) then
 		return text
 	end
-	local decorated = Markers.before .. " " .. text .. " " .. Markers.after
-	return #decorated <= 255 and decorated or text
+	local icon = Markers.ICON:format(index)
+	return icon .. " " .. strtrim(text) .. " " .. icon
+end
+-- The box's text as sent: its marker icons as {rtN} (the marker picked now), or taken out with the
+-- space after them for a public channel, with markers off, or when {rtN} would take it past 255.
+function Markers.Outgoing(text, name)
+	if type(text) ~= "string" or not text:find("|T", 1, true) then
+		return text
+	end
+	local index = Markers.Index()
+	local out
+	if index and not (name and name:find("^#CH:")) then
+		out = text:gsub(Markers.FIND, "{rt" .. index .. "}")
+	end
+	if not out or #out > 255 then
+		out = strtrim((text:gsub(Markers.FIND .. " ?", "")))
+	end
+	return out
 end
 
 -- Raid marker codes ({rt1}, {star} and the game's own words for them) as icons, for showing chat here.
@@ -137,8 +163,16 @@ ns.LFG_SETTINGS = {
 	{ type = "choice", key = "lfgAsk", label = "{PAD1} on a group",
 		choices = function() return { { "ask", "Ask first" }, { "send", "Send the message" }, { "chat", "Open Chat" }, { "off", "Do nothing" } } end,
 		tip = "Ask first: {PAD1} asks whether to whisper the group finder message to the leader. Send the message: it is sent straight away. Open Chat: nothing is sent; LFG Filter's Chat opens on the leader, to write your own message or none. Do nothing: {PAD1} on a group does nothing at all." },
-	{ type = "check", key = "chatIcons", chat = true, label = "Controller icons on ready-made messages",
-		tip = "A message with a quick reply or a {PADRSTICK} message in it goes out between two purple diamond raid markers, once. Messages you only typed don't. Everyone sees them, with or without the addon. Chat can't carry other pictures or emoji." },
+	{ type = "choice", key = "chatMarker", chat = true, label = "Message marker",
+		choices = function()
+			local list = {}
+			for index, markerName in ipairs(Markers.NAMES) do
+				list[#list + 1] = { index, "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. index .. ":14|t " .. markerName }
+			end
+			list[#list + 1] = { 0, "None" }
+			return list
+		end,
+		tip = "Each quick reply or {PADRSTICK} message you add goes between two of this raid marker; what you type yourself doesn't. Everyone sees them, with or without the addon, except in public channels such as General and Trade. None sends messages without it." },
 	{ type = "choice", key = "lfgChatLines", chat = true, label = "Chat lines kept",
 		choices = function() return { { 50, "50 per conversation" }, { 100, "100 per conversation" }, { 200, "200 per conversation" }, { 500, "500 per conversation" } } end,
 		onChange = function() if ns.PruneLfgChats then ns.PruneLfgChats("setting") end end,
@@ -1630,14 +1664,14 @@ end
 
 -- A ready-made message (already through ReplyText) goes into the message being typed, at the cursor,
 -- and the cursor goes in the box; nothing is sent ({PAD1} or Enter sends the whole message, with the
--- raid markers once: window.input.Submit). ns.ChatInsert is in ChatBox.lua. Kept in state: the file is
+-- raid markers round each ready-made message: Markers.Mark). ns.ChatInsert is in ChatBox.lua. Kept in state: the file is
 -- near Lua's 200 locals.
 function state.AddToMessage(text, why)
 	local input = window and window.input
 	if not input or type(text) ~= "string" or strtrim(text) == "" then
 		return false
 	end
-	local ok = ns.ChatInsert and ns.ChatInsert(input, text)
+	local ok = ns.ChatInsert and ns.ChatInsert(input, Markers.Mark(text, SelectedChat()))
 	if ok then
 		Log("added to the message:", why)
 	else
@@ -4657,14 +4691,14 @@ local function BuildChat(content)
 	input:SetHeight(26)
 	input:SetAutoFocus(false)
 	input:SetMaxLetters(255)
-	-- Sends the whole message ({PAD1} or Enter); with ready-made messages in it (state.AddToMessage),
-	-- between the raid markers once.
+	-- Sends the whole message ({PAD1} or Enter); the marker icons round its ready-made messages
+	-- (state.AddToMessage) go out as raid markers.
 	function input:Submit()
 		local text = strtrim(self:GetText() or "")
 		local name = SelectedChat()
 		if text ~= "" and name then
 			local readyMade = self.readyMade == true
-			SendTo(name, readyMade and Markers.Decorate(text, name) or text, readyMade and "typed with ready-made messages" or "typed")
+			SendTo(name, Markers.Outgoing(text, name), readyMade and "typed with ready-made messages" or "typed")
 		end
 		self:SetText("")
 		self.readyMade = nil
@@ -5309,10 +5343,11 @@ ns.ChatAPI = {
 		end
 		return text
 	end,
-	-- A message with ready-made ones in it, between the raid markers: only with "Controller icons on
-	-- ready-made messages" on, never in General and the other public channels, and as typed when the
-	-- markers would take it past 255 letters.
-	Decorate = Markers.Decorate,
+	-- A ready-made message between two marker icons for the box (Markers.Mark), and the box's text
+	-- as sent, the icons as {rtN} (Markers.Outgoing).
+	Mark = Markers.Mark,
+	Outgoing = Markers.Outgoing,
+	MarkerIndex = Markers.Index,
 	-- Copies of ready-made message lists, keeping only text that can be sent: categories need a name,
 	-- empty messages are left out and long ones cut to what chat takes.
 	CopyMessages = function(phrases, replies)

@@ -1,5 +1,20 @@
 # Gamepad XIV
 
+## v0.1.33
+
+### New
+
+- While typing in the chatbox, L1, R1, R3 or Tab complete the last word from your ready-made messages.
+- Each ready-made or completed message goes between its own raid markers, shown in the message box too; what you type yourself stays outside them.
+- A Message marker setting picks the raid marker put around ready-made messages, or none.
+
+### Changes
+
+- While typing in the chatbox, L1 and R1 open the ready-made messages; they change tabs while browsing.
+- Picking a ready-made message in the chatbox closes the menu and adds a space after it.
+- Holding Square in the chatbox keeps erasing.
+- One Backspace or Square right after a ready-made or completed message in the chatbox removes all of it.
+
 ## v0.1.32
 
 ### New

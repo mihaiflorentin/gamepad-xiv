@@ -56,6 +56,22 @@ Press(); Release(); Wait(1)
 Check("tap: one step", count, 1)
 Reset()
 
+-- Square repeats too (the chat box's Erase).
+local erased = 0
+local erase = CreateFrame("Button", "TestErase")
+ns.RepeatOnHold(erase, function() erased = erased + 1 end)
+bindings.PAD3 = "CLICK TestErase:LeftButton"
+keysDown.PAD3 = true
+erase.scripts.OnClick(erase, "LeftButton", true)
+Wait(0.6)
+Check("Square held: repeats", erased > 2, true)
+keysDown.PAD3 = nil
+erase.scripts.OnClick(erase, "LeftButton", false)
+local before0 = erased
+Wait(1)
+Check("Square let go: stops", erased, before0)
+bindings.PAD3 = nil
+
 -- A hold moves once, waits, then repeats until let go.
 Press()
 Check("hold: one step on the press", count, 1)

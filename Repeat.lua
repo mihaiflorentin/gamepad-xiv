@@ -7,8 +7,9 @@ local _, ns = ...
 local REPEAT_DELAY = 0.3
 local REPEAT_INTERVAL = 0.09
 -- The right stick's up and down count too (the chat box scrolls with them); they are keys while
--- GamePadStickAxisButtons is on, which Input.lua sets.
-local DPAD = { "PADDUP", "PADDDOWN", "PADDLEFT", "PADDRIGHT", "PADRSTICKUP", "PADRSTICKDOWN" }
+-- GamePadStickAxisButtons is on, which Input.lua sets. {PAD3} too: the chat box's Erase is its only
+-- button that repeats on it.
+local DPAD = { "PADDUP", "PADDDOWN", "PADDLEFT", "PADDRIGHT", "PADRSTICKUP", "PADRSTICKDOWN", "PAD3" }
 -- How a held key is read: IsKeyDown, or the controller state, whose button indexes start at 0 on
 -- some clients and 1 on others. The press finds the one that sees the key down.
 local CHECKS = { "key", 1, 0 }
