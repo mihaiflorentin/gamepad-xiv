@@ -1,5 +1,17 @@
 # Gamepad XIV
 
+## v0.1.34
+
+### New
+
+- Chatbox tabs can be renamed in the Chat settings, so more of them fit on small screens.
+- Show timestamp in the Chat settings turns the time on messages on or off, on every tab.
+- New ready-made message categories: Roles, Classes and Races.
+
+### Changes
+
+- The chatbox's ready-made messages menu shows pages when they don't all fit; left and right on the D-pad turn them.
+
 ## v0.1.33
 
 ### New

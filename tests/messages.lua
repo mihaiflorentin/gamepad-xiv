@@ -48,6 +48,7 @@ ns.db = { lfgFilterReply = 7, lfgFilter = {} }
 GamepadXIVAccountDB = {
 	chatPhrases = { { name = "Mine", "x", "", 5 }, { name = "", "dropped" }, "junk" },
 	chatQuickReplies = { "First", "<ask>", "" },
+	chatPhrasesSeen = { Roles = true, Classes = true, Races = true, ["#order2"] = true },
 }
 editor.Apply()
 Check("same phrases table", api.Phrases, phrases)
@@ -83,6 +84,33 @@ Check("the marker picked now", api.Outgoing(I3 .. " Hi " .. I3, "#PARTY"), "{rt8
 ns.db.chatMarker = 0
 Check("setting off: not marked", api.Mark("Hello!", "Someone-Realm"), "Hello!")
 Check("setting off: icons taken out", api.Outgoing(I3 .. " Hi " .. I3 .. " you", "#PARTY"), "Hi you")
+
+-- New default categories go once into a saved list; one deleted later stays deleted.
+GamepadXIVAccountDB = { chatPhrases = { { name = "Mine", "x" }, { name = "Races", "Orc" } } }
+editor.Apply()
+Check("new categories added", #phrases, 4)
+Check("kept the player's own Races", phrases[2][1], "Orc")
+Check("Roles added at the end", phrases[3].name, "Roles")
+Check("Classes added", phrases[4] and phrases[4].name, "Classes")
+GamepadXIVAccountDB.chatPhrases = { { name = "Mine", "x" } }
+editor.Apply()
+Check("deleted later: not added again", #phrases, 1)
+GamepadXIVAccountDB = {}
+editor.Apply()
+Check("defaults: seen, not saved", GamepadXIVAccountDB.chatPhrases, nil)
+Check("defaults: marked seen", GamepadXIVAccountDB.chatPhrasesSeen and GamepadXIVAccountDB.chatPhrasesSeen.Roles, true)
+
+-- Once, a saved list gets the new order.
+GamepadXIVAccountDB = { chatPhrasesSeen = { Roles = true, Classes = true, Races = true },
+	chatPhrases = { { name = "Greetings", "a" }, { name = "Looking for a group", "b" }, { name = "Inviting", "c" },
+		{ name = "In the group", "d" }, { name = "Thanks and goodbye", "e" } } }
+editor.Apply()
+Check("reordered", phrases[1].name .. "," .. phrases[2].name .. "," .. phrases[3].name .. "," .. phrases[4].name .. "," .. phrases[5].name,
+	"Greetings,Thanks and goodbye,Looking for a group,In the group,Inviting")
+local moved = GamepadXIVAccountDB.chatPhrases
+table.insert(moved, 1, table.remove(moved, 2))
+editor.Apply()
+Check("only once", phrases[1].name, "Thanks and goodbye")
 
 -- An empty saved list of quick replies falls back to the defaults.
 GamepadXIVAccountDB.chatQuickReplies = {}

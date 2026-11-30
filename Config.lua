@@ -315,14 +315,16 @@ local function BuildTabs()
 				local rows = {
 					{ type = "header", label = "CHAT" },
 					{ type = "choice", key = "chatUI", label = "Chat",
-						choices = function() return { { "game", "The game's" }, { "gxiv", "Chat window (controller)" } } end,
+						choices = function() return { { "game", "The game's" }, { "gxiv", "Chatbox (controller)" } } end,
 						onChange = function() if ns.ApplyChatChoice then ns.ApplyChatChoice("setting") end end,
-						tip = "Chat window: the chat box replaces the game's chat, with tabs for channels, whispers and the combat log. Enter or {PADBACK} starts typing, {PAD1} sends, {PAD2} scrolls with {PADDUP} / {PADDDOWN}. The hints under the box show the rest." },
+						tip = "Chatbox: the chat box replaces the game's chat, with tabs for channels, whispers and the combat log. Enter or {PADBACK} starts typing, {PAD1} sends, {PAD2} scrolls with {PADDUP} / {PADDDOWN}. The hints under the box show the rest." },
 					{ type = "check", key = "chatLinks", label = "Link items in chat",
 						tip = "{PAD1} on an item, spell or quest link in chat opens it, a Shift-click on an item puts its link in an open, empty chat box, and a link Shift-clicked with chat closed goes in when chat opens next (the chat box's, while it replaces the game's chat). If you get \"action blocked\" errors, try turning this off, as it runs the game's chat code." },
 					{ type = "action", label = "Chat window", button = "Open",
 						run = CloseAnd(function() if ns.OpenGamepadChat then ns.OpenGamepadChat() end end),
 						tip = "Every channel and whisper as a conversation, with quick replies and the ready-made messages. They go into your message rather than out on their own, so several can go in one message: {PAD1} adds the quick reply while nothing is typed, {PADLSTICK} adds it while typing, {PADRSTICK} lists the others, and {PAD1} or Enter sends. Also in the ring's Chat entry when the chat box is on." },
+					{ type = "spacer", label = "" },
+					{ type = "header", label = "CHAT BOX" },
 					{ type = "action", label = "Channel tabs", button = "Choose",
 						run = CloseAnd(function() if ns.ChatBoxChooseTabs then ns.ChatBoxChooseTabs() end end),
 						tip = "Which channels have a tab in the chat box: Trade, General, Local Defense, World Defense and the other channels you are in, plus Say, Party, Guild and the rest. Channels like Trade have no tab until you pick them. Also {PAD3} while browsing the chat box." },
@@ -334,8 +336,6 @@ local function BuildTabs()
 							ns.Print("The chat box is back where the game's chat is, in its size.")
 						end,
 						tip = "Move bars moves and sizes the chat box too. This puts it back where the game's chat is, in the same size." },
-					{ type = "spacer", label = "" },
-					{ type = "header", label = "CHAT BOX" },
 					{ type = "action", label = "Place and size", button = "Move the chat box", run = CloseAnd(function() ns.ToggleMove() end),
 						tip = "Turns on Move bars: drag the chat box to move it, and the grip at its bottom right corner to size it." },
 					{ type = "number", key = "chatBoxWidth", label = "Width", min = 0, max = 1200, step = 10, set = ChatBoxSize("chatBoxWidth", 300),
@@ -360,8 +360,9 @@ local function BuildTabs()
 						choices = function() return { { 10, "10 seconds" }, { 30, "30 seconds" }, { 60, "A minute" }, { 120, "2 minutes" }, { 300, "5 minutes" }, { 0, "Never" } } end,
 						onChange = function() if ns.ChatBoxStyle then ns.ChatBoxStyle() end end,
 						tip = "How long a message stays in the All tab. Scroll up to see faded ones." },
-					{ type = "check", key = "chatTimestamps", label = "Time on messages",
-						tip = "Shows the time before each message in the All tab." },
+					{ type = "check", key = "chatTimestamps", label = "Show timestamp",
+						onChange = function() if ns.ChatBoxRefresh then ns.ChatBoxRefresh() end end,
+						tip = "The time before each message, on every tab. Messages already in All keep theirs." },
 					{ type = "check", key = "chatHighlightOwn", label = "Highlight my messages",
 						onChange = function() if ns.ChatBoxStyle then ns.ChatBoxStyle() end end,
 						tip = "Your own lines in the chat box get a gold tag and a faint highlight." },
@@ -392,15 +393,29 @@ local function BuildTabs()
 					return { text = "Channels", run = CloseAnd(function() if ns.ChatBoxMessages then ns.ChatBoxMessages(key) end end) }
 				end
 				local MESSAGES_TIP = " Channels picks what the tab shows: say, loot, Trade and the rest. Its own channel always shows."
-				tinsert(rows, { type = "buttons", label = "All tab", buttons = { Messages("all") },
+				local function Rename(key, default)
+					return { text = "Rename", run = function()
+						OpenTextDialog("Rename tab", "Tab name", ns.ChatTabName and ns.ChatTabName(key) or default,
+							"Any name you like. Type " .. default .. " to go back to it.",
+							function(name)
+								if ns.SetChatTabName then ns.SetChatTabName(key, name, default) end
+								UpdateRows()
+							end, "Rename")
+					end }
+				end
+				tinsert(rows, { type = "buttons", label = "All tab", buttons = { Messages("all"), Rename("all", "All") },
 					tip = "Everything the game's chat shows. Channels turns off the ones you don't want there, like Trade or loot." })
-				for _, tab in ipairs({ { "#SAY", "Say" }, { "#YELL", "Yell" }, { "#PARTY", "Party" }, { "#RAID", "Raid" },
+				tinsert(rows, { type = "buttons", label = "Whispers tab", buttons = { Rename("whispers", "Whispers") },
+					tip = "Your whispers, one conversation at a time." })
+				tinsert(rows, { type = "buttons", label = "Combat tab", buttons = { Rename("combat", "Combat") },
+					tip = "The combat log." })
+				for _, tab in ipairs({ { "#SAY", "Say" }, { "#YELL", "Yell" }, { "#PARTY", "Party" }, { "#RAID", "Raid" }, { "#INSTANCE", "Instance" },
 						{ "#GUILD", "Guild" }, { "#OFFICER", "Officer" }, { "#SYSTEM", "System and loot" },
 						{ "#CH:General", "General" }, { "#CH:Trade", "Trade" }, { "#CH:LocalDefense", "Local Defense" },
 						{ "#CH:LookingForGroup", "Looking For Group" }, { "#CH:WorldDefense", "World Defense" },
 						{ "#CH:GuildRecruitment", "Guild Recruitment" } }) do
-					local group = tab[1] == "#PARTY" or tab[1] == "#RAID"
-					local buttons = { Messages(tab[1]) }
+					local group = tab[1] == "#PARTY" or tab[1] == "#RAID" or tab[1] == "#INSTANCE"
+					local buttons = { Messages(tab[1]), Rename(tab[1], tab[2]) }
 					if not group then
 						table.insert(buttons, 1, {
 							text = function() return ns.ChatTabShown and ns.ChatTabShown(tab[1]) and "|cff40ff40On|r" or "Off" end,
@@ -408,8 +423,8 @@ local function BuildTabs()
 						})
 					end
 					tinsert(rows, { type = "buttons", label = tab[2] .. " tab", buttons = buttons,
-						tip = (group and "There while you are in a party or raid."
-							or tab[1] == "#SYSTEM" and "A read-only tab of system messages, loot, money and skill ups: quiet while crafting. Typing on it goes to Say. Off by default."
+						tip = (group and (tab[1] == "#INSTANCE" and "There while you are in an instance group." or "There while you are in a party or raid.")
+							or tab[1] == "#SYSTEM" and "A read-only tab of system messages, loot, money and skill ups: quiet while crafting, and other players' crafting is left out. Typing on it goes to Say. Off by default."
 							or tab[1]:find("^#CH:") and "A tab for this channel while you are in it. Off by default."
 							or "On by default.") .. MESSAGES_TIP })
 				end
@@ -434,8 +449,17 @@ local function BuildTabs()
 					end,
 					tip = "Adds a tab with a name you pick, showing the channels you pick. It can be turned off, renamed and deleted here." })
 				ns.configChatRows = rows
+				-- Rows for the chat box alone: greyed out while the game's chat is used (Inactive).
+				local section
+				for _, row in ipairs(rows) do
+					if row.type == "header" then
+						section = row.label
+					elseif section == "CHAT BOX" or section == "CHAT BOX TABS" or section == "CUSTOM TABS" then
+						row.chatBoxOnly = true
+					end
+				end
 				tinsert(rows, { type = "spacer", label = "" })
-				tinsert(rows, { type = "action", label = "Tabs and Channels", button = "Reset",
+				tinsert(rows, { type = "action", label = "Tabs and Channels", button = "Reset", chatBoxOnly = true,
 					run = function()
 						if ns.ResetChatTabs then ns.ResetChatTabs() end
 						ns.Print("The chat box tabs and their Channels are back to the defaults.")
@@ -878,9 +902,17 @@ local function SetValue(row, value)
 	;(row.onChange or Sync)()
 end
 
+-- A chat box setting while the game's chat is used: shown greyed out, does nothing.
+local function Inactive(row)
+	return row and row.chatBoxOnly and ns.db and ns.db.chatUI == "game" or false
+end
+
 -- Changes a row by one step: delta is -1 or 1. Checkboxes flip either way.
 local function StepRow(row, delta, big)
-	if row.type == "buttons" then
+	if Inactive(row) then
+		UpdateRows()
+		return
+	elseif row.type == "buttons" then
 		row.sub = math.max(1, math.min(#row.buttons, (row.sub or 1) + delta))
 	elseif row.type == "check" then
 		SetValue(row, not ((row.get and row.get()) or (not row.get and ns.db[row.key])))
@@ -1036,7 +1068,7 @@ local function Unselectable(row)
 end
 
 local function ActivateRow(row)
-	if Unselectable(row) then
+	if Unselectable(row) or Inactive(row) then
 		return
 	elseif row.type == "buttons" then
 		row.buttons[row.sub or 1].run()
@@ -1255,6 +1287,10 @@ local function CreateRowFrame(index)
 	end)
 	frame.dropdown:SetScript("OnClick", function()
 		cursor = scroll + index
+		if Inactive(frame.row) then
+			UpdateRows()
+			return
+		end
 		ToggleList(frame.row, frame.dropdown)
 		UpdateRows()
 	end)
@@ -1272,6 +1308,10 @@ local function CreateRowFrame(index)
 	end)
 	frame.action:SetScript("OnClick", function()
 		cursor = scroll + index
+		if Inactive(frame.row) then
+			UpdateRows()
+			return
+		end
 		frame.row.run()
 	end)
 	for _, child in ipairs({ frame.check, frame.prev, frame.next, frame.action, frame.dropdown }) do
@@ -1283,6 +1323,10 @@ local function CreateRowFrame(index)
 			local row = frame.row
 			local n = #row.buttons - i + 1
 			cursor = scroll + index
+			if Inactive(row) then
+				UpdateRows()
+				return
+			end
 			row.sub = n
 			row.buttons[n].run()
 			UpdateRows()
@@ -1344,7 +1388,7 @@ function ns.SyncCustomTabRows()
 			C_Timer.After(5, function() delete.text = "Delete"; armed = nil; UpdateRows() end)
 			UpdateRows()
 		end
-		tinsert(rows, at, { type = "buttons", label = custom.name, customTab = key, small = true,
+		tinsert(rows, at, { type = "buttons", label = custom.name, customTab = key, small = true, chatBoxOnly = true,
 			buttons = {
 				{ text = function() return ns.ChatTabShown(key) and "|cff40ff40On|r" or "Off" end,
 					run = function() ns.SetChatTab(key, not ns.ChatTabShown(key)); UpdateRows() end },
@@ -1435,6 +1479,14 @@ function UpdateRows()
 					end
 				end
 			end
+			-- Greyed out: a chat box setting while the game's chat is used.
+			frame.label:SetAlpha(Inactive(row) and 0.4 or 1)
+			for _, control in ipairs({ frame.check, frame.prev, frame.next, frame.value, frame.dropdown, frame.action }) do
+				control:SetAlpha(Inactive(row) and 0.4 or 1)
+			end
+			for _, button in ipairs(frame.multi) do
+				button:SetAlpha(Inactive(row) and 0.4 or 1)
+			end
 			local isFocused = scroll + index == cursor and not header
 			frame.focus:SetShown(isFocused)
 			frame.focusBar:SetShown(isFocused)
@@ -1477,6 +1529,9 @@ function UpdateRows()
 		rowTip = rowTip()
 	end
 	local tip = rowTip and ButtonText(rowTip, 19) or ""
+	if Inactive(row) then
+		tip = "|cffff7070Only for the chat box: set Chat to Chatbox (controller) to use it.|r\n" .. tip
+	end
 	if searchRows and #rows == 0 then
 		tip = "No settings match the search."
 	elseif searchMore > 0 then

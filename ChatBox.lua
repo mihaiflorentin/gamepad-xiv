@@ -485,11 +485,25 @@ local function Stops()
 	return stops, whispers
 end
 
+-- A name you gave a tab (Settings > Chat > Rename), or nil for its own.
+function ns.ChatTabName(tab)
+	local names = ns.db and ns.db.chatTabNames
+	return names and names[tab] or nil
+end
+function ns.SetChatTabName(tab, name, default)
+	name = strtrim((tostring(name or ""):gsub("|", "")))
+	ns.db.chatTabNames = ns.db.chatTabNames or {}
+	ns.db.chatTabNames[tab] = (name ~= "" and name ~= default) and name or nil
+	Log("tab name", tab, ns.db.chatTabNames[tab])
+	if Draw then Draw() end
+end
+
 local function TabLabel(tab, chat)
+	local named = ns.ChatTabName(tab)
 	if tab == "all" then
-		return "All"
+		return named or "All"
 	elseif tab == "combat" then
-		return "|cffff9060Combat|r"
+		return "|cffff9060" .. (named or "Combat") .. "|r"
 	elseif tab == "whispers" then
 		local unread = 0
 		for name, other in pairs(API().Chats()) do
@@ -497,11 +511,11 @@ local function TabLabel(tab, chat)
 				unread = unread + (other.unread or 0)
 			end
 		end
-		return "|cffff80ffWhispers|r" .. (unread > 0 and (" |cffff5555(" .. unread .. ")|r") or "")
+		return "|cffff80ff" .. (named or "Whispers") .. "|r" .. (unread > 0 and (" |cffff5555(" .. unread .. ")|r") or "")
 	end
 	local unread = chat and chat.unread or 0
 	local channel = API().Info(tab)
-	local label = channel and ("|cff" .. channel.color .. channel.name .. "|r") or API().Color(tab, chat and chat.class)
+	local label = channel and ("|cff" .. channel.color .. (named or channel.name) .. "|r") or API().Color(tab, chat and chat.class)
 	return label .. (unread > 0 and (" |cffff5555(" .. unread .. ")|r") or "")
 end
 
@@ -1241,7 +1255,13 @@ local function DrawMenu()
 	if added then
 		menu.title:SetText(menu.title:GetText() .. (added.failed and "  |cffff6060Too long to add|r" or "  |cff40ff40Added|r"))
 	end
-	local first = math.max(1, math.min(menuState.index - math.floor(MENU_ROWS / 2), #items - MENU_ROWS + 1))
+	-- Pages of MENU_ROWS: {PADDLEFT} / {PADDRIGHT} turn them (MenuPage), the title says which.
+	local pages = math.max(1, math.ceil(#items / MENU_ROWS))
+	local page = math.ceil(menuState.index / MENU_ROWS)
+	if pages > 1 then
+		menu.title:SetText(menu.title:GetText() .. "  |cff999999Page " .. page .. " of " .. pages .. "|r")
+	end
+	local first = (page - 1) * MENU_ROWS + 1
 	for slot = 1, MENU_ROWS do
 		local row = menu.rows[slot]
 		local item = items[first + slot - 1]
@@ -1255,7 +1275,7 @@ local function DrawMenu()
 		end
 	end
 	menu:SetHeight(46 + math.min(#items, MENU_ROWS) * 20)
-	menu.hint:SetText(Buttons("{PADDUP}{PADDDOWN} Move   {PAD1} "
+	menu.hint:SetText(Buttons("{PADDUP}{PADDDOWN} Move   " .. (pages > 1 and "{PADDLEFT}{PADDRIGHT} Page   " or "") .. "{PAD1} "
 		.. ((menuState.kind == "line" or menuState.kind == "complete") and "Pick" or menuState.kind == "tabs" and (MenuItems()[menuState.index] or {}).verb or menuState.kind == "tabs" and "Tab on / off"
 			or menuState.kind == "messages" and ((MenuItems()[menuState.index] or {}).own and "Always shown" or "Show / hide") or menuState.kind == "languages" and "Change" or menuState.group and "Add" or "Open")
 		.. "   {PAD2} Back", 13))
@@ -1364,6 +1384,19 @@ local function MenuMove(delta)
 	local items = MenuItems()
 	if #items > 0 then
 		menuState.index = (menuState.index - 1 + delta) % #items + 1
+	end
+	DrawMenu()
+end
+
+-- The previous (-1) or next (1) page of the menu, on the same row; round from the last to the first.
+local function MenuPage(delta)
+	local items = MenuItems()
+	local pages = math.ceil(#items / MENU_ROWS)
+	if pages > 1 then
+		local page = math.ceil(menuState.index / MENU_ROWS)
+		local row = (menuState.index - 1) % MENU_ROWS
+		page = (page - 1 + delta) % pages + 1
+		menuState.index = math.min((page - 1) * MENU_ROWS + row + 1, #items)
 	end
 	DrawMenu()
 end
@@ -2027,16 +2060,23 @@ local function HighlightOwn()
 	return not (ns.db and ns.db.chatHighlightOwn == false)
 end
 
+-- The time before a line, unless Show timestamp is off.
 local function Stamp(t)
+	if ns.db and ns.db.chatTimestamps == false then
+		return ""
+	end
 	return "|cff777777" .. date("%H:%M", t or time()) .. "|r "
 end
+ns.ChatStamp = Stamp
 
 -- The game's colour for a conversation's chat type (ChatTypeInfo), for the message text.
-local function LineColor(key, chat, own)
+local function LineColor(key, chat, own, kind)
 	local chatType
 	local channel = API().Info(key)
-	if channel then
-		chatType = channel.chatType
+	if kind and ChatTypeInfo and ChatTypeInfo[kind] then
+		chatType = kind -- the line's own type: loot, a raid warning, a skill up, as All shows it
+	elseif channel then
+		chatType = channel.chatType or (key == "#SYSTEM" and "SYSTEM" or nil)
 		if chatType == "CHANNEL" and chat and chat.number and ChatTypeInfo and ChatTypeInfo["CHANNEL" .. chat.number] then
 			chatType = "CHANNEL" .. chat.number
 		end
@@ -2076,7 +2116,8 @@ local function FormatLine(line, who, to)
 end
 
 local function CombatText(entry)
-	return "|cff777777" .. date("%H:%M:%S", entry.t) .. "|r " .. entry.text
+	local stamp = Stamp(entry.t)
+	return (stamp ~= "" and ("|cff777777" .. date("%H:%M:%S", entry.t) .. "|r ") or "") .. entry.text
 end
 
 local function AddCombatLine(text, r, g, b)
@@ -2308,7 +2349,7 @@ local function DrawMessages(looking, shown)
 			Refill("whispers", function()
 				for _, item in ipairs(lines) do
 					local who = PlayerLink(item.name, API().Color(item.name, item.chat.class))
-					convo:AddMessage(FormatLine(item.line, who, who), LineColor(item.name, item.chat, item.line.o))
+					convo:AddMessage(FormatLine(item.line, who, who), LineColor(item.name, item.chat, item.line.o, item.line.k))
 				end
 				return #lines
 			end)
@@ -2324,7 +2365,7 @@ local function DrawMessages(looking, shown)
 				for _, line in ipairs(chat and chat.lines or {}) do
 					local who = (line.s and PlayerLink(line.s, API().Color(line.s, line.c)))
 						or (whisper and PlayerLink(current, API().Color(current, chat.class))) or nil
-					convo:AddMessage(FormatLine(line, who), LineColor(current, chat, line.o))
+					convo:AddMessage(FormatLine(line, who), LineColor(current, chat, line.o, line.k))
 					count = count + 1
 				end
 				return count
@@ -2638,12 +2679,24 @@ end
 
 -- Whether a tab's conversation takes one of its own lines (LfgFilter.lua asks): System and loot
 -- leaves out the kinds turned off there.
-function ns.ChatTabTakes(key, event)
+function ns.ChatTabTakes(key, event, who)
+	if TabKinds.OthersCraft(event, who) then
+		return false
+	end
 	if key ~= "#SYSTEM" or not ns.db then
 		return true
 	end
 	local kind = TabKinds.Of(event)
 	return not kind or TabKinds.Shows(key, kind)
+end
+
+-- Someone else making something ("Bob creates Light Leather."): only your own crafting is kept.
+function TabKinds.OthersCraft(event, who)
+	if event ~= "CHAT_MSG_TRADESKILLS" or type(who) ~= "string" or who == "" or Secret(who) then
+		return false
+	end
+	local me = UnitName and UnitName("player")
+	return (Ambiguate and Ambiguate(who, "short") or who:match("^[^-]+")) ~= me
 end
 
 -- The tabs with kinds besides their own: System and loot (its progress lines come from several
@@ -2674,7 +2727,7 @@ function TabKinds.OnEvent(_, event, ...)
 		return
 	end
 	-- Channel notices are codes (YOU_CHANGED), not text: the game's chat words them.
-	if event == "CHAT_MSG_CHANNEL_NOTICE" then
+	if event == "CHAT_MSG_CHANNEL_NOTICE" or TabKinds.OthersCraft(event, sender) then
 		return
 	end
 	local kind = TabKinds.Of(event, (select(9, ...)))
@@ -2863,7 +2916,7 @@ function ns.ChatCustomTabInfo(key)
 end
 
 local function CleanTabName(name)
-	name = strtrim(tostring(name or "")):gsub("|", ""):sub(1, 24)
+	name = strtrim((tostring(name or ""):gsub("|", "")))
 	return name ~= "" and name or nil
 end
 
@@ -2980,9 +3033,7 @@ function ns.ChatBoxFeed(text, r, g, b)
 	end
 	if feed then
 		text = API() and API().Icons(text) or text
-		if ns.db and ns.db.chatTimestamps then
-			text = "|cff777777" .. date("%H:%M") .. "|r " .. text
-		end
+		text = Stamp() .. text
 		if HighlightOwn() and OwnFeedLine(text) then
 			text = OWN_MARK .. text
 		end
@@ -3493,8 +3544,20 @@ local function Create()
 		Phrases = function() Line.CompleteOrMenu(nil) end,
 		Erase = function() Line.Erase(input) end,
 		AddReply = AddReply,
-		ReplyPrev = function() if API().ReplyIndex then API().ReplyIndex(-1) end Draw() end,
-		ReplyNext = function() if API().ReplyIndex then API().ReplyIndex(1) end Draw() end,
+		ReplyPrev = function()
+			if MenuOpen() then
+				MenuPage(-1)
+				return
+			end
+			if API().ReplyIndex then API().ReplyIndex(-1) end Draw()
+		end,
+		ReplyNext = function()
+			if MenuOpen() then
+				MenuPage(1)
+				return
+			end
+			if API().ReplyIndex then API().ReplyIndex(1) end Draw()
+		end,
 		Up = function()
 			if MenuOpen() then
 				MenuMove(-1)
@@ -3512,8 +3575,8 @@ local function Create()
 		-- Browse: D-pad up / down scroll, left / right move through the players on the Whispers tab.
 		BrowseUp = function() Scroll(1) end,
 		BrowseDown = function() Scroll(-1) end,
-		BrowseLeft = function() if OnWhispers() then WhisperStep(-1) end end,
-		BrowseRight = function() if OnWhispers() then WhisperStep(1) end end,
+		BrowseLeft = function() if MenuOpen() then MenuPage(-1) elseif OnWhispers() then WhisperStep(-1) end end,
+		BrowseRight = function() if MenuOpen() then MenuPage(1) elseif OnWhispers() then WhisperStep(1) end end,
 		ChannelPrev = function() StepAllTarget(-1) end,
 		ChannelNext = function() StepAllTarget(1) end,
 		ScrollUp = function() Scroll(1) end,
@@ -3718,7 +3781,7 @@ function ns.ChatBoxChooseTabs()
 		return
 	end
 	if not box or not box:IsShown() then
-		ns.Print("Channel tabs are for the chat box: set Chat to \"Chat window (controller)\" first.")
+		ns.Print("Channel tabs are for the chat box: set Chat to \"Chatbox (controller)\" first.")
 		return
 	end
 	mode = "browse"
@@ -3734,7 +3797,7 @@ function ns.ChatBoxMessages(tab)
 		return
 	end
 	if not box or not box:IsShown() then
-		ns.Print("Channels are for the chat box: set Chat to \"Chat window (controller)\" first.")
+		ns.Print("Channels are for the chat box: set Chat to \"Chatbox (controller)\" first.")
 		return
 	end
 	mode = "browse"

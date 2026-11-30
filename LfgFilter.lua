@@ -211,13 +211,14 @@ end
 -- {PADRSTICK} in Chat: messages by category. "<ask>" is your group finder message.
 local PHRASES = {
 	{ name = "Greetings", "Hello!", "Hi there!", "Hey, how's it going?", "Good morning!", "Good evening!", "Welcome back!" },
+	{ name = "Thanks and goodbye", "Thanks!", "Thanks for the group!", "Thank you, take care!", "Take care!", "Good game, thanks all!", "Have fun!", "Bye!" },
 	{ name = "Looking for a group", "<ask>", "Can I join?", "Any spots left?", "I can tank.", "I can heal.", "I can DPS.",
 		"What level is the group?", "Which dungeon are you doing?" },
-	{ name = "Inviting", "Sure, sending an invite.", "Inviting you now.", "Can you come to the instance?",
-		"We meet at the entrance.", "Do you need a summon?" },
 	{ name = "In the group", "What role do you need?", "We need a tank.", "We need a healer.", "We need DPS.",
 		"Ready?", "Ready!", "Give me a minute.", "Be right back.", "On my way!", "Can I get a summon, please?",
 		"Sorry, I'm on a controller with no keyboard, so I can only send short messages." },
+	{ name = "Inviting", "Sure, sending an invite.", "Inviting you now.", "Can you come to the instance?",
+		"We meet at the entrance.", "Do you need a summon?" },
 	{ name = "Combat", "Pull!", "Wait, don't pull yet.", "Focus my target.", "Kill the skull first.", "Stop attacking!",
 		"Run back!", "Add incoming!", "Patrol coming.", "I'll tank this one.", "CC the marked target.", "Wipe, release and run back." },
 	{ name = "Resources", "OOM", "Need mana.", "Mana break, please.", "Need a heal!", "Low health!", "Need a drink.", "Can I have some water?",
@@ -229,7 +230,10 @@ local PHRASES = {
 	{ name = "Agreeing", "Yes.", "Yes, please.", "OK.", "Sure!", "Sounds good.", "Of course.", "Deal!", "Count me in." },
 	{ name = "Congratulations", "Congratulations!", "Grats!", "Grats on the level!", "Grats on the drop!", "Well done!",
 		"Nice one!", "Well deserved!" },
-	{ name = "Thanks and goodbye", "Thanks!", "Thanks for the group!", "Thank you, take care!", "Take care!", "Good game, thanks all!", "Have fun!", "Bye!" },
+	-- Words to build a message with ("LF" + "Tank" + "Warrior").
+	{ name = "Roles", "Tank", "Healer", "DPS", "Melee DPS", "Ranged DPS", "Off-tank" },
+	{ name = "Classes", "Warrior", "Paladin", "Hunter", "Rogue", "Priest", "Shaman", "Mage", "Warlock", "Druid" },
+	{ name = "Races", "Human", "Dwarf", "Night Elf", "Gnome", "Orc", "Undead", "Tauren", "Troll" },
 }
 
 -- {PAD4} on the Ratings tab: notes to pick, or type your own. Praise and Complaints, each by subject.
@@ -3090,21 +3094,64 @@ local function SettingsRowsList()
 end
 
 local SettingsNav = {}
+-- Typing the message: {PADDUP} / {PADDDOWN} pick a tag, {PADDLEFT} / {PADDRIGHT} move the cursor a letter,
+-- {PADLSHOULDER} / {PADRSHOULDER} a word.
+function SettingsNav.MoveCursor(delta, word)
+	local input = window.settingsInput
+	local text = input:GetText() or ""
+	local at = math.max(0, math.min(tonumber(input:GetCursorPosition()) or #text, #text))
+	local function Continuation(i)
+		local byte = text:byte(i)
+		return byte and byte >= 0x80 and byte < 0xC0
+	end
+	if word then
+		if delta < 0 then
+			while at > 0 and text:sub(at, at) == " " do at = at - 1 end
+			while at > 0 and text:sub(at, at) ~= " " do at = at - 1 end
+		else
+			while at < #text and text:sub(at + 1, at + 1) ~= " " do at = at + 1 end
+			while at < #text and text:sub(at + 1, at + 1) == " " do at = at + 1 end
+		end
+	elseif delta < 0 and at > 0 then
+		at = at - 1
+		while at > 0 and Continuation(at + 1) do at = at - 1 end -- a whole UTF-8 letter
+	elseif delta > 0 and at < #text then
+		at = at + 1
+		while at < #text and Continuation(at + 1) do at = at + 1 end
+	end
+	input:SetCursorPosition(at)
+end
 function SettingsNav.Up()
 	if window.settingsInput:HasFocus() then
+		SettingsNav.tag = (SettingsNav.tag - 2) % #SettingsNav.tags + 1
 		return
 	end
 	state.settingsCursor = ns.StepWrap(state.settingsCursor, -1, #SettingsRowsList())
 end
 function SettingsNav.Down()
 	if window.settingsInput:HasFocus() then
+		SettingsNav.tag = SettingsNav.tag % #SettingsNav.tags + 1
 		return
 	end
 	state.settingsCursor = ns.StepWrap(state.settingsCursor, 1, #SettingsRowsList())
 end
+function SettingsNav.PrevTab()
+	if window.settingsInput:HasFocus() then
+		SettingsNav.MoveCursor(-1, true)
+	else
+		Nav.PrevTab()
+	end
+end
+function SettingsNav.NextTab()
+	if window.settingsInput:HasFocus() then
+		SettingsNav.MoveCursor(1, true)
+	else
+		Nav.NextTab()
+	end
+end
 local function StepSetting(delta)
 	if window.settingsInput:HasFocus() then
-		SettingsNav.tag = (SettingsNav.tag - 1 + delta) % #SettingsNav.tags + 1
+		SettingsNav.MoveCursor(delta)
 		return
 	end
 	local row = SettingsRowsList()[state.settingsCursor or 1]
@@ -3161,14 +3208,16 @@ function SettingsNav.Back()
 		window:Hide()
 	end
 end
--- While typing the message, {PADDLEFT} / {PADDRIGHT} pick a tag and {PAD3} puts it in at the cursor.
--- Otherwise {PAD3} on the message puts the default back.
+-- While typing the message, {PAD3} erases the letter before the cursor (as in the chat box) and {PAD4}
+-- puts the picked tag in at the cursor. Otherwise {PAD3} on the message puts the default back.
 SettingsNav.tags = { "<activity>", "<level>", "<class>", "<roles>", "<name>", "<leader>" }
 SettingsNav.tag = 1
 function SettingsNav.Alt()
 	local input = window.settingsInput
 	if input:HasFocus() then
-		input:Insert(SettingsNav.tags[SettingsNav.tag])
+		if ns.ChatErase then
+			ns.ChatErase(input)
+		end
 		return
 	end
 	local row = SettingsRowsList()[state.settingsCursor or 1]
@@ -3179,7 +3228,11 @@ function SettingsNav.Alt()
 end
 function SettingsNav.Phrases() end
 function SettingsNav.CloseChat() end
-function SettingsNav.Extra() end
+function SettingsNav.Extra()
+	if window.settingsInput:HasFocus() then
+		window.settingsInput:Insert(SettingsNav.tags[SettingsNav.tag])
+	end
+end
 
 -- While a dropdown is open, the controller works only it.
 local PickerNav = {}
@@ -3526,7 +3579,7 @@ local function DrawSettings()
 		end
 		editor.tags:SetText(table.concat(tags, "   "))
 		editor.help:SetText(ns.ButtonText(editing
-			and "Typing: {PAD1} or Enter saves, {PAD2} cancels. {PADDLEFT}{PADDRIGHT} pick a tag, {PAD3} puts it in."
+			and "Typing: {PAD1} or Enter saves, {PAD2} cancels. {PADDLEFT}{PADDRIGHT} move, {PADLSHOULDER}{PADRSHOULDER} a word, {PAD3} erases. {PADDUP}{PADDDOWN} pick a tag, {PAD4} puts it in."
 			or "{PAD1} edits the message, {PAD3} puts the default back. A keyboard or the on-screen keyboard is needed to type.", 16))
 		editor.UpdatePreview()
 	end
@@ -3929,7 +3982,7 @@ local function DrawChat(active)
 			for _, line in ipairs(chat.lines) do
 				local who = line.o and ns.ChatHistory.You() or line.s and ClassColored(line.s, line.c)
 					or (not ChannelInfo(name) and ClassColored(name, chat.class)) or nil
-				log:AddMessage((line.o and ns.ChatHistory.OwnMark() or "") .. "|cff777777" .. date("%H:%M", line.t) .. "|r  "
+				log:AddMessage((line.o and ns.ChatHistory.OwnMark() or "") .. (ns.ChatStamp and ns.ChatStamp(line.t):gsub(" $", "  ") or "")
 					.. (who and (who .. ":  ") or "") .. Markers.Icons(line.m), ns.ChatHistory.Color(name, chat, line))
 			end
 		end
@@ -4020,7 +4073,7 @@ local function FooterText()
 		if state.picker then
 			return "{PAD1} Choose     {PAD3} Search     {PAD2} Cancel"
 		elseif window.settingsInput:HasFocus() then
-			return "{PAD1} Save     {PADDLEFT}{PADDRIGHT} Tag     {PAD3} Put the tag in     {PAD2} Cancel"
+			return "{PAD1} Save     {PADDLEFT}{PADDRIGHT} Move     {PAD3} Erase     {PADDUP}{PADDDOWN} Tag     {PAD4} Put it in     {PAD2} Cancel"
 		end
 		local row = SettingsRowsList()[state.settingsCursor or 1]
 		if row and row.message then
@@ -5372,6 +5425,9 @@ ns.ChatAPI = {
 	-- Puts the player's own lists (MessagesEditor.lua, GamepadXIVAccountDB) in place of the ones
 	-- above; nil puts the defaults back. The same two tables stay in use, filled in place, so whatever
 	-- holds them (the chat box) sees the change. Quick replies are never left empty.
+	-- Categories added to the defaults after players could save their own lists: each goes once into
+	-- a saved list that doesn't have it (MessagesEditor.lua).
+	NEW_CATEGORIES = { "Roles", "Classes", "Races" },
 	SetMessages = function(phrases, replies)
 		local api = ns.ChatAPI
 		if not api.defaultPhrases then
@@ -5918,7 +5974,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 				Chats()[key].number = number
 			end
 		end
-		if ns.ChatTabTakes and not ns.ChatTabTakes(key, event) then
+		if ns.ChatTabTakes and not ns.ChatTabTakes(key, event, who) then
 			return -- a kind turned off in the tab's Messages (ChatBox.lua)
 		end
 		local sender = key ~= "#SYSTEM" and FullName(who) or nil

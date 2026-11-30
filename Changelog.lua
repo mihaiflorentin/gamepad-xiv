@@ -3,6 +3,14 @@ local _, ns = ...
 -- Generated from CHANGELOG.md by tools/make_changelog.py. Do not edit; run the script instead.
 -- Newest first. Each line is { kind, text }: "h" a section, "-" an entry, "--" a sub-entry.
 ns.CHANGELOG = {
+	{ version = "v0.1.34", lines = {
+		{ "h", "New" },
+		{ "-", "Chatbox tabs can be renamed in the Chat settings, so more of them fit on small screens." },
+		{ "-", "Show timestamp in the Chat settings turns the time on messages on or off, on every tab." },
+		{ "-", "New ready-made message categories: Roles, Classes and Races." },
+		{ "h", "Changes" },
+		{ "-", "The chatbox's ready-made messages menu shows pages when they don't all fit; left and right on the D-pad turn them." },
+	} },
 	{ version = "v0.1.33", lines = {
 		{ "h", "New" },
 		{ "-", "While typing in the chatbox, L1, R1, R3 or Tab complete the last word from your ready-made messages." },

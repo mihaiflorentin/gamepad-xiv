@@ -68,11 +68,67 @@ local function Same(a, b)
 	return true
 end
 
+-- New default categories go once into a saved list without them; one deleted later stays deleted.
+local function AddNewCategories(account)
+	local api = API()
+	account.chatPhrasesSeen = account.chatPhrasesSeen or {}
+	local saved = type(account.chatPhrases) == "table" and account.chatPhrases or nil
+	for _, name in ipairs(api.NEW_CATEGORIES or {}) do
+		if not account.chatPhrasesSeen[name] then
+			account.chatPhrasesSeen[name] = true
+			local have = false
+			for _, group in ipairs(saved or {}) do
+				have = have or (type(group) == "table" and group.name == name)
+			end
+			if saved and not have then
+				if not api.defaultPhrases then
+					api.SetMessages(nil, nil) -- makes the copy of the defaults
+				end
+				for _, group in ipairs(api.defaultPhrases) do
+					if group.name == name then
+						saved[#saved + 1] = api.CopyMessages({ group })[1]
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Once: a saved list gets the defaults' new order, Thanks and goodbye after Greetings and In the
+-- group after Looking for a group (when it has them).
+local function Reorder(account)
+	account.chatPhrasesSeen = account.chatPhrasesSeen or {}
+	if account.chatPhrasesSeen["#order2"] then
+		return
+	end
+	account.chatPhrasesSeen["#order2"] = true
+	local saved = type(account.chatPhrases) == "table" and account.chatPhrases or nil
+	if not saved then
+		return
+	end
+	local function Find(name)
+		for index, group in ipairs(saved) do
+			if type(group) == "table" and group.name == name then
+				return index
+			end
+		end
+	end
+	for _, pair in ipairs({ { "Thanks and goodbye", "Greetings" }, { "In the group", "Looking for a group" } }) do
+		local from = Find(pair[1])
+		if from and Find(pair[2]) then
+			local group = table.remove(saved, from)
+			table.insert(saved, Find(pair[2]) + 1, group)
+		end
+	end
+end
+
 -- The saved lists into the ones in use.
 local function Apply()
 	local api = API()
 	if api and api.SetMessages then
 		local account = Account()
+		AddNewCategories(account)
+		Reorder(account)
 		api.SetMessages(account.chatPhrases, account.chatQuickReplies)
 	end
 end

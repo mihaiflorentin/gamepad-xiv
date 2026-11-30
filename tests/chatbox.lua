@@ -585,6 +585,18 @@ Check("Circle: back to the categories", menu.title.text, "Ready-made messages")
 Click("Back")
 Check("Circle on the categories: closed", menu:IsShown(), false)
 Check("menu closed: still typing", input:HasFocus(), true)
+-- More categories than fit: pages, turned with the D-pad's left / right on the same row.
+for i = 1, 12 do ns.ChatAPI.Phrases[#ns.ChatAPI.Phrases + 1] = { name = "Extra" .. i, "x" } end
+Click("Phrases")
+Check("pages: shown in the title", menu.title.text:find("Page 1 of 2", 1, true) ~= nil, true)
+Click("Down")
+Click("ReplyNext")
+Check("pages: next page, same row", menu.title.text:find("Page 2 of 2", 1, true) ~= nil, true)
+Check("pages: second row of page 2", menu.rows[2].text.text, "Extra12  >")
+Click("ReplyNext")
+Check("pages: round to the first", menu.title.text:find("Page 1 of 2", 1, true) ~= nil, true)
+Click("Back")
+for i = 1, 12 do table.remove(ns.ChatAPI.Phrases) end
 Click("Send")
 Check("several ready-made messages: one message, marked once", sentTo[#sentTo], "Carol-Realm:Hello! ASK MSG Bye!")
 
@@ -1363,6 +1375,27 @@ MARKERS_ON = nil
 Type("")
 Click("Back")
 Click("Back")
+
+-- Tab names you give; typing the tab's own name goes back to it.
+ns.SetChatTabName("#CH:General", "G", "General")
+Check("tab renamed", ns.ChatTabName("#CH:General"), "G")
+ns.SetChatTabName("#CH:General", "General", "General")
+Check("own name: back", ns.ChatTabName("#CH:General"), nil)
+ns.SetChatTabName("whispers", "  W|x  ", "Whispers")
+Check("trimmed, no codes", ns.ChatTabName("whispers"), "Wx")
+ns.db.chatTabNames = nil
+
+-- Show timestamp: on every tab, or off.
+ns.db.chatTimestamps = true
+Check("timestamp shown", ns.ChatStamp(0) ~= "", true)
+ns.db.chatTimestamps = false
+Check("timestamp off", ns.ChatStamp(0), "")
+ns.db.chatTimestamps = true
+
+-- Other players' crafting is left out; yours stays.
+Check("others' crafting left out", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", "Bob"), false)
+Check("your crafting kept", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", "Me"), true)
+Check("crafting with no name kept", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", ""), true)
 
 if fails > 0 then
 	print("chatbox: " .. fails .. " FAILED")

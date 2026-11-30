@@ -45,7 +45,7 @@ ns.DEFAULTS = {
 	promptX = 0, promptY = 170, -- over the character, from the middle of the screen
 	lootDetails = true, -- the roll item and the equipped item beside the loot roll window
 	alwaysCompareItems = true, -- WoW's alwaysCompareItems: item tooltips compare with what you wear
-	chatFont = "default", chatFontSize = 14, chatFontOutline = "none", chatBoxAlpha = 0.45, chatFade = 30, chatTimestamps = false, -- the chat box's look
+	chatFont = "default", chatFontSize = 14, chatFontOutline = "none", chatBoxAlpha = 0.45, chatFade = 30, chatTimestamps = true, -- the chat box's look; chatTimestamps: the time before every line
 	chatBoxMoved = false, chatBoxX = 0, chatBoxY = 0, -- the chat box (ChatBox.lua): where the game's chat was, or moved
 	chatBoxWidth = 0, chatBoxHeight = 0, -- the chat box's size; 0 = the game's chat size
 	chatHighlightOwn = true, -- the chat box marks your own lines with a gold tag and a faint highlight
@@ -919,6 +919,11 @@ local function InitDB()
 		GamepadXIVDB.chatMarker = 0
 	end
 	GamepadXIVDB.chatIcons = nil
+	-- "Time on messages" (All only; the tabs always had it) became Show timestamp, for every line: on.
+	if not GamepadXIVDB.chatTimestampsAll then
+		GamepadXIVDB.chatTimestamps = true
+		GamepadXIVDB.chatTimestampsAll = true
+	end
 	for key, value in pairs(ns.DEFAULTS) do
 		if GamepadXIVDB[key] == nil then
 			GamepadXIVDB[key] = (type(value) == "table") and {} or value
