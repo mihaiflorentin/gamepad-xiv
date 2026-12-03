@@ -92,7 +92,7 @@ S.ApplyLayer = [[
 			self:SetBindingClick(priority, key, ringKey, "LeftButton")
 		elseif ringBind then
 			self:SetBinding(priority, key, ringBind)
-		elseif classMenuOpen and key == "PAD2" then
+		elseif classMenuOpen and flyout == "" and key == "PAD2" then
 			self:SetBinding(priority, key, "NONE")
 		elseif clearStage == 2 then
 			-- Only the choice answers now: move, replace, remove or cancel.
@@ -319,6 +319,8 @@ S.ApplyLayer = [[
 		local key = "PADRSTICK" .. dir:upper()
 		if release then
 			self:SetBindingClick(priority, key, "GamepadXIVRingrelease" .. dir, "LeftButton")
+		elseif flyout ~= "" and self:GetAttribute("fc-flyStick") == 1 then
+			self:SetBindingClick(priority, key, "GamepadXIVFlyStick" .. dir, "LeftButton")
 		else
 			self:ClearBinding(key)
 		end
@@ -915,15 +917,32 @@ S.OpenFlyout = [[
 	if not count or count == 0 then
 		return
 	end
+	-- An entry is a spell, or a pet action slot for pet commands and pet spells, where "fly-<id>-type-<n>" is "pet".
 	for n = 1, count do
-		self:GetFrameRef("flyoutPick" .. n):SetAttribute("spell", self:GetAttribute("fly-" .. flyoutID .. "-" .. n))
+		local pick = self:GetFrameRef("flyoutPick" .. n)
+		local value = self:GetAttribute("fly-" .. flyoutID .. "-" .. n)
+		if self:GetAttribute("fly-" .. flyoutID .. "-type-" .. n) == "pet" then
+			pick:SetAttribute("type", "pet")
+			pick:SetAttribute("action", value)
+			pick:SetAttribute("spell", nil)
+		else
+			pick:SetAttribute("type", "spell")
+			pick:SetAttribute("spell", value)
+			pick:SetAttribute("action", nil)
+		end
 	end
+	self:SetAttribute("fc-stickPick", 0)
+	self:SetAttribute("fc-flyHeld-Up", 0)
+	self:SetAttribute("fc-flyHeld-Down", 0)
+	self:SetAttribute("fc-flyHeld-Left", 0)
+	self:SetAttribute("fc-flyHeld-Right", 0)
 	self:SetAttribute("fc-flyout", flyoutID)
 	self:RunAttribute("ApplyLayer")
 	self:CallMethod("OnFlyoutChanged", flyoutID)
 ]]
 
 S.CloseFlyout = [[
+	self:SetAttribute("fc-stickPick", 0)
 	self:SetAttribute("fc-flyout", "")
 	self:RunAttribute("ApplyLayer")
 	self:CallMethod("OnFlyoutChanged", "")
@@ -939,6 +958,60 @@ S.FlyoutPickPost = [[
 	self:GetFrameRef("driver"):RunAttribute("CloseFlyout")
 ]]
 
+-- The Wheel style: the right stick picks, like Forever's own wheels. The game makes the stick's four
+-- directions buttons (GamePadStickAxisButtons), one release button per direction. Each direction
+-- pressed points the wheel that way, eight ways with the diagonals, clockwise from the top as the
+-- wheel is drawn. Letting go of a direction while another is still held keeps the choice, since
+-- a diagonal comes back as two releases. Letting go of the last one uses the choice.
+S.FlyoutStickPre = [[
+	local driver = self:GetFrameRef("driver")
+	local flyout = driver:GetAttribute("fc-flyout")
+	local key = "fc-flyHeld-" .. self:GetAttribute("fc-dir")
+	if flyout == "" then
+		driver:SetAttribute(key, 0)
+		return false
+	end
+	if down then
+		driver:SetAttribute(key, 1)
+		local x = (driver:GetAttribute("fc-flyHeld-Right") or 0) - (driver:GetAttribute("fc-flyHeld-Left") or 0)
+		local y = (driver:GetAttribute("fc-flyHeld-Up") or 0) - (driver:GetAttribute("fc-flyHeld-Down") or 0)
+		local octant
+		if x == 0 and y == 1 then octant = 0
+		elseif x == 1 and y == 1 then octant = 1
+		elseif x == 1 and y == 0 then octant = 2
+		elseif x == 1 and y == -1 then octant = 3
+		elseif x == 0 and y == -1 then octant = 4
+		elseif x == -1 and y == -1 then octant = 5
+		elseif x == -1 and y == 0 then octant = 6
+		elseif x == -1 and y == 1 then octant = 7
+		end
+		local count = driver:GetAttribute("fly-" .. flyout .. "-count") or 0
+		if octant and count > 0 then
+			local pick = math.floor(octant * count / 8 + 0.5) % count + 1
+			driver:SetAttribute("fc-stickPick", pick)
+			driver:CallMethod("OnFlyoutStick", pick)
+		end
+		return false
+	end
+	if driver:GetAttribute(key) ~= 1 then
+		return false
+	end
+	driver:SetAttribute(key, 0)
+	if driver:GetAttribute("fc-flyHeld-Up") == 1 or driver:GetAttribute("fc-flyHeld-Down") == 1
+		or driver:GetAttribute("fc-flyHeld-Left") == 1 or driver:GetAttribute("fc-flyHeld-Right") == 1 then
+		return false
+	end
+	local pick = driver:GetAttribute("fc-stickPick") or 0
+	if pick == 0 then
+		return false
+	end
+	local source = driver:GetFrameRef("flyoutPick" .. pick)
+	self:SetAttribute("type", source:GetAttribute("type"))
+	self:SetAttribute("spell", source:GetAttribute("spell"))
+	self:SetAttribute("action", source:GetAttribute("action"))
+	return nil, "close"
+]]
+
 -- Wrapped on Forever's class menus: their Circle binding follows whether one is open.
 S.ClassPopupShown = [[
 	control:RunAttribute("ApplyLayer")
@@ -949,21 +1022,60 @@ S.ClassPopupShown = [[
 -- (L for pet commands, R for pet spells) comes from the before part's return, as "local side = message".
 -- Before a click on Forever's class button opens its stance, form or aura menu (druids, paladins,
 -- warriors, ...): with a trigger held, as from the trigger + shoulder chord, the click is stopped
--- when the menu is turned off, so the shoulder only targets. Clicked any other way, as from L1 + R3
--- or R1 + L3, it opens. Stopping the click leaves Forever's menu alone: hiding the menu once it
--- has opened leaves it attached to its button, and the next open fails.
+-- when the menu is turned off, so the shoulder only targets. Forever clicks on the keys alone, so a
+-- trigger that is down counts even when it shows no top bar (toggle and mixed modes, both triggers).
+-- Clicked any other way, as from L1 + R3 or R1 + L3, it opens. Stopping the click leaves Forever's
+-- menu alone: hiding the menu once it has opened leaves it attached to its button, and the next open fails.
 S.ClassMenuClick = [[
+	-- Clicks from L1 + R3, R1 + L3 or the mouse open the addon's picker instead of Forever's menu: it
+	-- shows the same choices and works with the right stick in combat, where Forever's wheels close
+	-- on any button and stick directions are buttons. Only the down counts. Forever's own trigger +
+	-- shoulder chord skips this wrapper; ClassPopupOpen handles it.
+	if not down then
+		return false
+	end
 	if control:GetAttribute("fc-classMenuOff") == 1 and control:GetAttribute("fc-petChords") ~= 1 then
 		local layer = control:GetAttribute("fc-layer")
-		if layer == "L" or layer == "R" or layer == "WL" or layer == "WR" then
+		if layer == "L" or layer == "R" or layer == "WL" or layer == "WR" or layer == "LR" or layer == "RL"
+			or control:GetAttribute("fc-lDown") == 1 or control:GetAttribute("fc-rDown") == 1 then
 			return false
 		end
 	end
+	if control:GetAttribute("fc-petChords") == 1 and control:GetAttribute("fc-petOff-" .. side) == 1 then
+		return false
+	end
+	local menu = control:GetAttribute("fc-classFlyout-" .. side)
+	if menu and (control:GetAttribute("fly-" .. menu .. "-count") or 0) > 0 then
+		if control:GetAttribute("fc-flyout") == menu then
+			control:RunAttribute("CloseFlyout")
+		else
+			control:RunAttribute("OpenFlyout", menu)
+		end
+	end
+	return false
 ]]
 
 S.PetPopupShown = [[
 	if control:GetAttribute("fc-petChords") == 1 and control:GetAttribute("fc-petOff-" .. side) == 1 and self:IsShown() then
 		self:Hide()
+	end
+]]
+
+-- After one of Forever's class menus opens from its trigger + shoulder chord: the addon's picker
+-- opens with the same choices, while Forever's stays invisible until the next button press closes
+-- it. A pet menu set to Disabled closes; a stance, form or aura menu set to Disabled opens nothing,
+-- since only the chord gets here (L1 + R3 and R1 + L3 go through ClassMenuClick).
+S.ClassPopupOpen = S.PetPopupShown .. [[
+	if control:GetAttribute("fc-petChords") == 1 then
+		if control:GetAttribute("fc-petOff-" .. side) == 1 then
+			return
+		end
+	elseif control:GetAttribute("fc-classMenuOff") == 1 then
+		return
+	end
+	local menu = control:GetAttribute("fc-classFlyout-" .. side)
+	if menu and (control:GetAttribute("fly-" .. menu .. "-count") or 0) > 0 and control:GetAttribute("fc-flyout") ~= menu then
+		control:RunAttribute("OpenFlyout", menu)
 	end
 ]]
 

@@ -1045,6 +1045,15 @@ local function CreateMovers()
 		grip:SetScript("OnMouseUp", StopSizing)
 		grip:SetScript("OnHide", StopSizing)
 	end
+	-- The flyout menu (Input.lua): where its middle goes, about the size of the Wheel.
+	if ns.FlyoutAnchor then
+		movers.flyout = CreateMover(ns.FlyoutAnchor(), 300, 300, "FLYOUT MENU", "DIALOG",
+			function() return db.flyoutX, db.flyoutY end,
+			function(x, y)
+				db.flyoutX, db.flyoutY = x, y
+				ns.FlyoutAnchor()
+			end, UIParent)
+	end
 	-- Above every other handle, which can cover the middle of the screen.
 	movers.all = CreateMover(ns.root, 90, 30, "ALL", "FULLSCREEN_DIALOG", GetWholePosition, SetWholePosition)
 end
@@ -1069,6 +1078,10 @@ function ns.ResetPositions()
 	local db = ns.db
 	db.x, db.y = defaults.x, defaults.y
 	db.promptX, db.promptY = defaults.promptX, defaults.promptY
+	db.flyoutX, db.flyoutY = defaults.flyoutX, defaults.flyoutY
+	if ns.FlyoutAnchor then
+		ns.FlyoutAnchor()
+	end
 	db.lootMoved = false
 	db.chatBoxMoved = false
 	if ns.PlaceChatBox then

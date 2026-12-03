@@ -180,6 +180,7 @@ local sentTo = {}
 ICON = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_3:0|t"
 ICON_FIND = "|TInterface\\TargetingFrame\\UI%-RaidTargetingIcon_%d:0|t"
 local ns = { db = { chatHighlightOwn = true, chatFade = 30 }, BUTTON_NAMES = {} }
+function ns.ChatBoxOn() return ns.db.chatUI == "gxiv" end
 local printed = {}
 function ns.Print(text) printed[#printed + 1] = text end
 function ns.ButtonText(text) return text end
@@ -1396,6 +1397,9 @@ ns.db.chatTimestamps = true
 Check("others' crafting left out", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", "Bob"), false)
 Check("your crafting kept", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", "Me"), true)
 Check("crafting with no name kept", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", ""), true)
+Check("your plain create line left out", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", "Me", "You create Light Leather."), false)
+Check("the loot create line kept", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_LOOT", "Me", "You create: [Light Leather]."), true)
+Check("other own crafting kept", ns.ChatTabTakes("#SYSTEM", "CHAT_MSG_TRADESKILLS", "Me", "You perform Enchant Bracer."), true)
 
 if fails > 0 then
 	print("chatbox: " .. fails .. " FAILED")

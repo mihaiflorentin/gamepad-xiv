@@ -1,5 +1,26 @@
 # Gamepad XIV
 
+## v0.1.35
+
+### New
+
+- Chat can be set to use the custom chatbox only while the game is in gamepad mode.
+- Flyout menus have four looks to choose from: List, Wheel, Row and Bars.
+- In the Wheel look, the right stick picks an ability.
+- The flyout menu can be moved with Move bars.
+- The pet, stance, form and aura menus now open as a flyout menu.
+- Flyout menus show ability names, highlight the one in use, and show pet autocast.
+- The double tap window is set in seconds, up to 1.9, and can be typed in.
+
+### Fixes
+
+- Flyout menus, like the pet menu, can now be used in combat.
+- Crafting no longer shows twice in the System and loot tab.
+- The top bar no longer gets stuck after using something on an item in your bags, like a sharpening stone on a weapon.
+- The stance, form and aura menu set to Disabled no longer opens in toggle or mixed trigger mode.
+- The group menu in Looking For Group stays where the game puts it when you're not in gamepad mode.
+- An LFG Filter search that had to wait a few seconds now runs on your next button press instead of being blocked.
+
 ## v0.1.34
 
 ### New

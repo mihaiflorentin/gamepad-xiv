@@ -1083,14 +1083,14 @@ local function CreateBackChat()
 		end
 		-- The chat box can't type while a window has the controller (it gives way), so with it Back's
 		-- last step is Forever's own, which lets go of the windows; Enter still opens the chat box.
-		if ns.db and ns.db.chatUI == "gxiv" then
+		if ns.ChatBoxOn() then
 			return "", "every window visited"
 		end
 		return "chat"
 	end
 	local function Set(value, why)
 		-- With the chat box replacing the game's chat, Back opens it instead (ChatBox.lua).
-		if value == "chat" and ns.db and ns.db.chatUI == "gxiv" then
+		if value == "chat" and ns.ChatBoxOn() then
 			value = "chatbox"
 		end
 		if driver:GetAttribute("fc-backAction") ~= value then
@@ -1288,7 +1288,7 @@ local function KeepChatOpenForLinks()
 	-- Not while the chat box replaces the game's chat: links go to it (ChatBox.lua), and the game's box
 	-- is left alone.
 	local function On()
-		return ns.db and ns.db.chatLinks and ns.db.chatUI ~= "gxiv"
+		return ns.db and ns.db.chatLinks and not ns.ChatBoxOn()
 	end
 	local function HoldLink(link)
 		if not On() or type(link) ~= "string" or not IsModifiedClick("CHATLINK") then
@@ -1453,6 +1453,11 @@ end
 -- there is applied once the fight is over.
 -- 1 for a spell waiting for an item, unit or object, 2 for one waiting for a spot on the ground.
 local function TargetingKind()
+	-- A pet's Move To order waits for a spot outside the spell system: 3, placed with the game's own
+	-- screen click like a spell's spot, but never at the character's feet.
+	if C_PetInfo and C_PetInfo.IsPetOrderMoveToPending and C_PetInfo.IsPetOrderMoveToPending() then
+		return 3
+	end
 	if not (SpellIsTargeting and SpellIsTargeting()) then
 		return 0
 	end
@@ -1468,18 +1473,51 @@ local function TargetingKind()
 	return 2
 end
 
+-- A spell waiting for an item opens the bags, and Forever's window controls then take the keys: the
+-- release of the top bar button and of the trigger go to them, not to this addon, and the top bar
+-- stayed up. So the top bar goes back as the spell starts waiting, and a trigger still counted as
+-- held that the controller no longer reports is let go here. Only once the controller has been seen
+-- reporting a held trigger, so a client that never does can't drop a trigger that is really held.
+local TRIGGER_KEYS = { L = "PADLTRIGGER", R = "PADRTRIGGER" }
+local triggerKeysWork = false
+
+local function ReleaseLostTriggers()
+	for side, key in pairs(TRIGGER_KEYS) do
+		if driver:GetAttribute("fc-" .. side:lower() .. "Down") == 1 then
+			local ok, held = pcall(IsKeyDown, key)
+			if ok and held then
+				triggerKeysWork = true
+			elseif ok and held == false and triggerKeysWork then
+				ns.Trail("trigger " .. side .. " released elsewhere")
+				SecureHandlerExecute(driver, ([[ self:RunAttribute("OnTrigger", "%s", 0, 0, 0) ]]):format(side))
+			end
+		end
+	end
+end
+
 local function CreateGroundTargetWatcher()
 	local watcher = CreateFrame("Frame")
 	local applied = 0
 	watcher:SetScript("OnUpdate", function()
+		if driver and not InCombatLockdown() then
+			ReleaseLostTriggers()
+		end
 		local ok, targeting = pcall(TargetingKind)
 		targeting = ok and targeting or 0
 		if targeting == applied or InCombatLockdown() or not driver then
 			return
 		end
+		if targeting == 1 and applied == 0 then
+			SecureHandlerExecute(driver, [[
+				local w = self:GetAttribute("fc-w")
+				if self:GetAttribute("fc-wReturn") == 1 and w and w ~= "" and self:GetAttribute("fc-layer") == "W" .. w then
+					self:RunAttribute("ReturnFromTop")
+				end
+			]])
+		end
 		applied = targeting
 		ns.Trail("ground targeting " .. targeting)
-		ns.PlayLog("placing:", targeting == 2 and "spot" or targeting == 1 and "item or object" or "done",
+		ns.PlayLog("placing:", targeting == 3 and "pet move to" or targeting == 2 and "spot" or targeting == 1 and "item or object" or "done",
 			"under character", tostring(ns.db.groundUnderCharacter), "ui focus", tostring(GamepadMode
 			and GamepadMode.FrameControlsManager and GamepadMode.FrameControlsManager.isUIFocused))
 		driver:SetAttribute("fc-spellTargeting", targeting)
@@ -1878,10 +1916,240 @@ local function UpdateFlyouts()
 			end
 		end
 	end
+	ns.UpdateClassFlyouts()
 end
 
 -- What the picker shows: each choice with the button that casts it.
 local flyoutPanel
+
+-- A picker entry: a spell ID, or { pet = slot } for a pet action slot.
+local function EntryInfo(entry)
+	if type(entry) == "table" then
+		local name, texture, isToken = GetPetActionInfo(entry.pet)
+		if isToken then
+			return _G[name] or name, _G[texture] or texture
+		end
+		return name, texture
+	end
+	return C_Spell.GetSpellName(entry), C_Spell.GetSpellTexture(entry)
+end
+
+-- A pet spell's autocast: whether it can autocast, and whether it is on.
+local function EntryAutoCast(entry)
+	if type(entry) ~= "table" then
+		return false, false
+	end
+	local _, _, _, _, allowed, enabled = GetPetActionInfo(entry.pet)
+	return allowed and true or false, enabled and true or false
+end
+
+-- Whether a picker entry is the one in use: the pet's stance (its slot is active), or a form, stance,
+-- aura or aspect that is on. Ranks differ in ID, so a spell is matched by name.
+local function EntryActive(entry)
+	if type(entry) == "table" then
+		return select(4, GetPetActionInfo(entry.pet)) and true or false
+	end
+	local name = C_Spell.GetSpellName(entry)
+	if not name then
+		return false
+	end
+	for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms()) or 0 do
+		local _, active, _, spellID = GetShapeshiftFormInfo(i)
+		if active and spellID and C_Spell.GetSpellName(spellID) == name then
+			return true
+		end
+	end
+	if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
+		local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", name, "HELPFUL")
+		if ok and aura and aura.sourceUnit == "player" then
+			return true
+		end
+	end
+	return false
+end
+
+-- The menus that replace Forever's class menus: its stance, form and aura flyouts, and for hunters and
+-- warlocks the pet commands (left) and pet spells (right). Keyed by side, as driver "fc-classFlyout-<side>".
+local CLASS_FLYOUTS = { DRUID = { L = 262 }, PALADIN = { L = 270 }, WARRIOR = { R = 269 } }
+local PET_COMMANDS = {
+	PET_ACTION_ATTACK = true, PET_ACTION_FOLLOW = true, PET_ACTION_MOVE_TO = true,
+	PET_MODE_PASSIVE = true, PET_MODE_DEFENSIVEASSIST = true, PET_MODE_ASSIST = true,
+}
+local MENU_TITLES = { petL = "Pet commands", petR = "Pet spells" }
+
+local function PetEntries(spells)
+	local entries = {}
+	for slot = 1, NUM_PET_ACTION_SLOTS or 10 do
+		local name, _, isToken, _, _, _, spellID = GetPetActionInfo(slot)
+		local wanted
+		if spells then
+			wanted = spellID and not isToken
+		else
+			wanted = isToken and PET_COMMANDS[name]
+		end
+		if wanted and #entries < #FLYOUT_KEYS then
+			entries[#entries + 1] = { pet = slot }
+		end
+	end
+	return entries
+end
+
+-- The picker's look, from the Flyout menu setting. Every style picks with the same buttons, so all
+-- of them work in combat; Wheel also picks with the right stick.
+-- list: one choice per line with its name. wheel: the icons around a circle, the menu's name in
+-- the middle. row: the icons side by side, the button under each. bars: the crossbar's two diamonds,
+-- each choice on the slot of its button, drawn in the crossbar's theme.
+-- Where each key sits in the Bars style: cluster (-1 the D-pad's, 1 the face buttons') and diamond offset.
+local BARS_PLACES = {
+	PADDLEFT = { -1, -1, 0 }, PADDUP = { -1, 0, 0.72 }, PADDRIGHT = { -1, 1, 0 }, PADDDOWN = { -1, 0, -0.72 },
+	PAD3 = { 1, -1, 0 }, PAD4 = { 1, 0, 0.72 }, PAD2 = { 1, 1, 0 }, PAD1 = { 1, 0, -0.72 },
+}
+local SLOT = 46
+-- The Bars style's spacing, wider than the crossbar's so each name fits under its slot: the step
+-- from a diamond's middle across and up, and from the panel's middle to each diamond.
+local BARS_STEP_X, BARS_STEP_Y, BARS_CLUSTER_X = SLOT * 1.45, SLOT * 1.25, SLOT * 3.1
+
+local function BarsPoint(place)
+	return place[1] * BARS_CLUSTER_X + place[2] * BARS_STEP_X, place[3] / 0.72 * BARS_STEP_Y - 6
+end
+
+-- Where the flyout menu shows: an empty frame that move mode drags (Bar.lua), with the menu centered on it.
+function ns.FlyoutAnchor()
+	if not ns.flyoutAnchor then
+		ns.flyoutAnchor = CreateFrame("Frame", "GamepadXIVFlyoutAnchor", UIParent)
+		ns.flyoutAnchor:SetSize(1, 1)
+	end
+	ns.flyoutAnchor:ClearAllPoints()
+	ns.flyoutAnchor:SetPoint("CENTER", UIParent, "CENTER", ns.db.flyoutX or 0, ns.db.flyoutY or 60)
+	return ns.flyoutAnchor
+end
+
+local function LayoutFlyoutPanel(count, title)
+	local style = ns.db.flyoutStyle or "list"
+	local panel = flyoutPanel
+	panel:ClearAllPoints()
+	panel:SetPoint("CENTER", ns.FlyoutAnchor(), "CENTER")
+	local framed = style == "list" or style == "row"
+	panel:SetBackdropColor(1, 1, 1, framed and 1 or 0)
+	panel:SetBackdropBorderColor(1, 1, 1, framed and 1 or 0)
+	panel.disc:SetShown(style == "wheel")
+	panel.title:ClearAllPoints()
+	panel.cancel:ClearAllPoints()
+	local look = style == "bars" and ns.SlotLook and ns.SlotLook()
+	for _, cluster in ipairs(panel.clusters) do
+		cluster:SetShown(style == "bars")
+	end
+	for n, row in ipairs(panel.rows) do
+		row.button:ClearAllPoints()
+		row.icon:ClearAllPoints()
+		row.name:ClearAllPoints()
+		row.frame:ClearAllPoints()
+		row.frame:Hide()
+		row.icon:SetTexCoord(0, 1, 0, 1)
+		row.icon:RemoveMaskTexture(row.mask)
+		if style == "wheel" then
+			-- Clockwise from the top, in the order of the buttons; the stick points the same way.
+			local angle = (n - 1) / math.max(count, 1) * 2 * math.pi
+			local x, y = math.sin(angle) * 112, math.cos(angle) * 108 + 6
+			row.icon:SetSize(44, 44)
+			row.icon:SetPoint("CENTER", panel, "CENTER", x, y)
+			row.button:SetSize(30, 30)
+			row.button:SetPoint("CENTER", row.icon, "BOTTOMRIGHT", -2, 2)
+			row.name:SetFontObject("GameFontHighlightSmall")
+			row.name:SetWidth(96)
+			row.name:SetPoint("TOP", row.icon, "BOTTOM", 0, -3)
+		elseif style == "row" then
+			row.icon:SetSize(40, 40)
+			row.icon:SetPoint("TOPLEFT", 30 + (n - 1) * 80, -34)
+			row.button:SetSize(30, 30)
+			row.button:SetPoint("CENTER", row.icon, "BOTTOMRIGHT", -2, 2)
+			row.name:SetFontObject("GameFontHighlightSmall")
+			row.name:SetWidth(76)
+			row.name:SetPoint("TOP", row.icon, "BOTTOM", 0, -4)
+		elseif style == "bars" then
+			local x, y = BarsPoint(BARS_PLACES[FLYOUT_KEYS[n]])
+			local iconSize = SLOT * (look and look.icon or 0.84)
+			row.icon:SetSize(iconSize, iconSize)
+			row.icon:SetPoint("CENTER", panel, "CENTER", x, y)
+			if look then
+				row.mask:SetTexture(look.mask, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+				row.mask:SetAllPoints(row.icon)
+				row.icon:AddMaskTexture(row.mask)
+				if look.atlas then
+					row.frame:SetAtlas(look.atlas)
+					row.frame:SetVertexColor(1, 1, 1, 1)
+				else
+					row.frame:SetTexture(look.file)
+					row.frame:SetVertexColor(look.r, look.g, look.b, look.a)
+				end
+				row.frame:SetSize(SLOT * look.size, SLOT * look.size)
+				row.frame:SetPoint("CENTER", row.icon, "CENTER")
+			end
+			row.button:SetSize(24, 24)
+			row.button:SetPoint("CENTER", row.icon, "BOTTOMRIGHT", -3, 3)
+			row.name:SetFontObject("GameFontHighlightSmall")
+			row.name:SetWidth(SLOT * 1.7)
+			row.name:SetPoint("TOP", row.icon, "BOTTOM", 0, -6)
+		else
+			row.name:SetFontObject("GameFontHighlight")
+			row.name:SetWidth(0)
+			local y = -12 - (n - 1) * 40
+			row.button:SetSize(46, 46)
+			row.button:SetPoint("TOPLEFT", 4, y + 5)
+			row.icon:SetSize(34, 34)
+			row.icon:SetPoint("TOPLEFT", 50, y)
+			row.name:SetPoint("LEFT", row.icon, "RIGHT", 10, 0)
+		end
+	end
+	panel.title:SetText(title or "")
+	panel.title:SetShown(style ~= "list")
+	panel.circle:Hide()
+	if style == "wheel" then
+		panel:SetSize(310, 310)
+		panel.title:SetPoint("CENTER", 0, 8)
+		panel.title:SetWidth(120)
+		panel.cancel:SetPoint("TOP", panel.title, "BOTTOM", 0, -6)
+	elseif style == "row" then
+		panel:SetSize(math.max(200, 20 + count * 80), 150)
+		panel.title:SetPoint("TOP", 0, -12)
+		panel.title:SetWidth(0)
+		panel.cancel:SetPoint("BOTTOM", 0, 10)
+	elseif style == "bars" then
+		panel:SetSize((BARS_CLUSTER_X + BARS_STEP_X + SLOT * 1.1) * 2, BARS_STEP_Y * 2 + SLOT * 2.6)
+		panel.title:SetPoint("TOP", 0, 0)
+		panel.title:SetWidth(0)
+		-- Circle cancels: drawn on its own slot, the right one of the face buttons.
+		panel.circle:ClearAllPoints()
+		panel.circle:SetPoint("CENTER", panel, "CENTER", BarsPoint(BARS_PLACES.PAD2))
+		panel.circle:Show()
+		for _, cluster in ipairs(panel.clusters) do
+			cluster:ClearAllPoints()
+			cluster:SetPoint("CENTER", panel, "CENTER", cluster.sign * BARS_CLUSTER_X, -6)
+			cluster:SetSize(SLOT * 4.6, SLOT * 4.6)
+		end
+	else
+		panel:SetSize(300, 54 + count * 40)
+		panel.cancel:SetPoint("BOTTOM", 0, 10)
+	end
+	panel.cancel:SetShown(style ~= "bars")
+end
+
+-- The choice the right stick points at, in the Wheel style.
+local function ShowStickPick(pick)
+	if not flyoutPanel then
+		return
+	end
+	local row = flyoutPanel.rows[pick]
+	flyoutPanel.pickGlow:ClearAllPoints()
+	if row and row.icon:IsShown() and (ns.db.flyoutStyle or "list") == "wheel" then
+		flyoutPanel.pickGlow:SetPoint("CENTER", row.icon, "CENTER")
+		flyoutPanel.pickGlow:Show()
+		local name = EntryInfo(flyoutPanel.entries[pick])
+		flyoutPanel.title:SetText(name or "")
+	else
+		flyoutPanel.pickGlow:Hide()
+	end
+end
 
 local function ShowFlyoutPanel(flyoutID)
 	if not flyoutPanel then
@@ -1894,47 +2162,161 @@ local function ShowFlyoutPanel(flyoutID)
 			tile = true, tileSize = 32, edgeSize = 16,
 			insets = { left = 4, right = 4, top = 4, bottom = 4 },
 		})
+		-- The Wheel style's round background, in place of the dialog backdrop.
+		flyoutPanel.disc = flyoutPanel:CreateTexture(nil, "BACKGROUND")
+		flyoutPanel.disc:SetAllPoints()
+		flyoutPanel.disc:SetColorTexture(0, 0, 0, 0.72)
+		local mask = flyoutPanel:CreateMaskTexture()
+		mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		mask:SetAllPoints(flyoutPanel.disc)
+		flyoutPanel.disc:AddMaskTexture(mask)
+		-- The Bars style's dark circle behind each diamond, as on the crossbar.
+		flyoutPanel.clusters = {}
+		for sign = -1, 1, 2 do
+			local cluster = flyoutPanel:CreateTexture(nil, "BACKGROUND")
+			cluster:SetTexture("Interface\\AddOns\\GamepadXIV\\Media\\cluster_disc")
+			cluster.sign = sign
+			tinsert(flyoutPanel.clusters, cluster)
+		end
 		flyoutPanel.rows = {}
 		for n = 1, #FLYOUT_KEYS do
-			local row = {
+			flyoutPanel.rows[n] = {
 				icon = flyoutPanel:CreateTexture(nil, "ARTWORK"),
-				button = flyoutPanel:CreateTexture(nil, "OVERLAY"),
+				frame = flyoutPanel:CreateTexture(nil, "OVERLAY", nil, 1),
+				mask = flyoutPanel:CreateMaskTexture(),
+				button = flyoutPanel:CreateTexture(nil, "OVERLAY", nil, 3),
+				-- The one in use (pet stance, aura, form...): a green glow behind its icon.
+				active = flyoutPanel:CreateTexture(nil, "BORDER"),
 				name = flyoutPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight"),
 			}
-			local y = -12 - (n - 1) * 40
-			row.button:SetSize(46, 46)
-			row.button:SetPoint("TOPLEFT", 4, y + 5)
-			row.icon:SetSize(34, 34)
-			row.icon:SetPoint("TOPLEFT", 50, y)
-			row.name:SetPoint("LEFT", row.icon, "RIGHT", 10, 0)
-			flyoutPanel.rows[n] = row
 		end
+		flyoutPanel.circle = flyoutPanel:CreateTexture(nil, "OVERLAY", nil, 3)
+		flyoutPanel.circle:SetSize(30, 30)
+		flyoutPanel.pickGlow = flyoutPanel:CreateTexture(nil, "OVERLAY", nil, 2)
+		flyoutPanel.pickGlow:SetAtlas("AftLevelup-WhiteIconGlow")
+		flyoutPanel.pickGlow:SetVertexColor(1, 0.82, 0.25)
+		flyoutPanel.pickGlow:SetBlendMode("ADD")
+		flyoutPanel.pickGlow:SetSize(78, 78)
+		flyoutPanel.title = flyoutPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		flyoutPanel.cancel = flyoutPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		flyoutPanel.cancel:SetPoint("BOTTOM", 0, 10)
 	end
 
 	if flyoutID == "" or not ns.flyoutSpells or not ns.flyoutSpells[flyoutID] then
 		flyoutPanel:Hide()
 		return
 	end
-	local spells = ns.flyoutSpells[flyoutID]
+	local entries = ns.flyoutSpells[flyoutID]
+	flyoutPanel.entries = entries
 	local utility = InputIconTextureSetUtility
 	for n, row in ipairs(flyoutPanel.rows) do
-		local spell = spells[n]
-		row.icon:SetShown(spell ~= nil)
-		row.name:SetShown(spell ~= nil)
-		row.button:SetShown(spell ~= nil)
-		if spell then
-			row.icon:SetTexture(C_Spell.GetSpellTexture(spell))
-			row.name:SetText(C_Spell.GetSpellName(spell))
+		local entry = entries[n]
+		row.icon:SetShown(entry ~= nil)
+		row.name:SetShown(entry ~= nil)
+		row.button:SetShown(entry ~= nil)
+		if entry then
+			local name, texture = EntryInfo(entry)
+			row.icon:SetTexture(texture)
+			row.name:SetText(name)
+			local active = EntryActive(entry)
+			row.name:SetTextColor(active and 0.35 or 1, 1, active and 0.35 or 1)
+			row.active:SetAtlas("AftLevelup-WhiteIconGlow")
+			row.active:SetVertexColor(0.3, 1, 0.3)
+			row.active:SetBlendMode("ADD")
+			row.active:SetShown(active)
+			-- Autocast as on the game's pet bar: the corners when it can autocast, the moving ants when on.
+			local allowed, enabled = EntryAutoCast(entry)
+			if allowed and not row.autoCast and AutoCastOverlayMixin then
+				row.autoCast = CreateFrame("Frame", nil, flyoutPanel, "AutoCastOverlayTemplate")
+				row.autoCast:SetFrameLevel(flyoutPanel:GetFrameLevel() + 2)
+			end
+			if row.autoCast then
+				row.autoCast:SetShown(allowed)
+				if allowed then
+					row.autoCast:ShowAutoCastEnabled(enabled)
+				end
+			end
 			if utility.GetActiveInputIconButtonTextures(FLYOUT_KEYS[n]) then
 				row.button:SetAtlas(utility.GetNormalActiveInputIconButtonTexture(FLYOUT_KEYS[n]))
 			end
+		elseif row.autoCast then
+			row.autoCast:Hide()
 		end
 	end
-	flyoutPanel.cancel:SetText(ns.ButtonText("{PAD2}", 18) .. " cancel")
-	flyoutPanel:SetSize(300, 54 + #spells * 40)
+	if utility.GetActiveInputIconButtonTextures("PAD2") then
+		flyoutPanel.circle:SetAtlas(utility.GetNormalActiveInputIconButtonTexture("PAD2"))
+	end
+	local hint = ns.ButtonText("{PAD2}", 18) .. " cancel"
+	if (ns.db.flyoutStyle or "list") == "wheel" then
+		hint = "Right stick picks\n" .. hint
+	end
+	flyoutPanel.cancel:SetText(hint)
+	local title = MENU_TITLES[flyoutID] or (type(flyoutID) == "number" and GetFlyoutInfo(flyoutID))
+	LayoutFlyoutPanel(#entries, title)
+	for n, row in ipairs(flyoutPanel.rows) do
+		if not entries[n] then
+			row.active:Hide()
+		end
+		row.active:ClearAllPoints()
+		row.active:SetPoint("CENTER", row.icon, "CENTER")
+		local size = row.icon:GetWidth() * 1.9
+		row.active:SetSize(size, size)
+		if row.autoCast then
+			row.autoCast:ClearAllPoints()
+			row.autoCast:SetAllPoints(row.icon)
+		end
+	end
+	flyoutPanel.pickGlow:Hide()
+	flyoutPanel:Hide()
 	flyoutPanel:Show()
+end
+
+-- The menus that replace Forever's class menus, kept ready for combat like the crossbar's flyouts.
+-- Pet changes in combat are picked up when combat ends.
+local classFlyoutsPending
+function ns.UpdateClassFlyouts()
+	if not driver or not ns.flyoutSpells then
+		return
+	end
+	if InCombatLockdown() then
+		classFlyoutsPending = true
+		return
+	end
+	classFlyoutsPending = nil
+	local menus = {}
+	if driver:GetAttribute("fc-petChords") == 1 then
+		menus.L = { id = "petL", entries = PetEntries(false) }
+		menus.R = { id = "petR", entries = PetEntries(true) }
+	else
+		for side, id in pairs(CLASS_FLYOUTS[UnitClassBase("player")] or {}) do
+			menus[side] = { id = id, entries = GetFlyoutSpells(id) }
+		end
+	end
+	for _, side in ipairs({ "L", "R" }) do
+		local menu = menus[side]
+		driver:SetAttribute("fc-classFlyout-" .. side, menu and menu.id or nil)
+		if menu then
+			ns.flyoutSpells[menu.id] = menu.entries
+			driver:SetAttribute("fly-" .. menu.id .. "-count", #menu.entries)
+			for n, entry in ipairs(menu.entries) do
+				local pet = type(entry) == "table"
+				driver:SetAttribute("fly-" .. menu.id .. "-" .. n, pet and entry.pet or entry)
+				driver:SetAttribute("fly-" .. menu.id .. "-type-" .. n, pet and "pet" or nil)
+			end
+		end
+	end
+end
+
+do
+	local petWatch = CreateFrame("Frame")
+	petWatch:RegisterEvent("PET_BAR_UPDATE")
+	petWatch:RegisterUnitEvent("UNIT_PET", "player")
+	petWatch:RegisterEvent("SPELLS_CHANGED")
+	petWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
+	petWatch:SetScript("OnEvent", function(_, event)
+		if event ~= "PLAYER_REGEN_ENABLED" or classFlyoutsPending then
+			ns.UpdateClassFlyouts()
+		end
+	end)
 end
 
 -- Moving or removing an ability: the panel sits in one place and follows the steps.
@@ -2448,7 +2830,7 @@ function ns.CreateInput()
 			SecureHandlerSetFrameRef(driver, "classMenu" .. side, button)
 			driver:SetAttribute("classMenu-" .. side, button:GetName())
 			if button:IsProtected() then
-				SecureHandlerWrapScript(button, "OnClick", driver, S.ClassMenuClick)
+				SecureHandlerWrapScript(button, "OnClick", driver, 'local side = "' .. side .. '"\n' .. S.ClassMenuClick)
 			end
 		end
 	end
@@ -2460,16 +2842,22 @@ function ns.CreateInput()
 			popupCount = popupCount + 1
 			SecureHandlerSetFrameRef(driver, "classPopup" .. popupCount, popup)
 			local side = PET_POPUP_SIDE[popup]
+			if not side then
+				for flyoutSide in pairs(CLASS_FLYOUTS[className] or {}) do
+					side = flyoutSide
+				end
+			end
+			-- Forever's trigger + shoulder chord opens its menu without a click the addon can wrap, so its
+			-- menu is drawn invisible and the addon's opens in its place. Forever's own code closes it at
+			-- the next button press. The after part runs only when the before part returns something for it.
+			popup:SetAlpha(0)
 			if side then
-				-- The after part runs only when the before part returns something for it.
 				SecureHandlerWrapScript(popup, "OnShow", driver, S.ClassPopupShown .. '\nreturn nil, "' .. side .. '"',
-					"local side = message\n" .. S.PetPopupShown)
+					"local side = message\n" .. S.ClassPopupOpen)
 			else
 				SecureHandlerWrapScript(popup, "OnShow", driver, S.ClassPopupShown)
 			end
 			SecureHandlerWrapScript(popup, "OnHide", driver, S.ClassPopupShown)
-			popup:HookScript("OnShow", function() SetStickButtons(false) end)
-			popup:HookScript("OnHide", function() SetStickButtons(true) end)
 		end
 	end
 	driver:SetAttribute("classPopup-count", popupCount)
@@ -2485,6 +2873,14 @@ function ns.CreateInput()
 		SecureHandlerWrapScript(pick, "OnClick", pick, S.FlyoutPickPre, S.FlyoutPickPost)
 	end
 	CreateSecureButton("GamepadXIVFlyoutCancel", S.FlyoutCancelClick)
+	-- The Wheel style's right stick: one release button per direction (ApplyLayer binds them).
+	for _, dir in ipairs({ "Up", "Down", "Left", "Right" }) do
+		local stick = CreateSecureButton("GamepadXIVFlyStick" .. dir)
+		stick:SetAttribute("useOnKeyDown", false)
+		stick:SetAttribute("fc-dir", dir)
+		SecureHandlerWrapScript(stick, "OnClick", stick, S.FlyoutStickPre, S.FlyoutPickPost)
+	end
+	driver.OnFlyoutStick = function(_, pick) ShowStickPick(pick) end
 	-- The addon's ring: a toggle, and the keys it takes while open. A uses the highlighted entry:
 	-- Ring.lua sets this button's click on Forever's own button for the built-in entries.
 	CreateSecureButton("GamepadXIVRingToggle", S.RingToggleClick)
@@ -3263,6 +3659,7 @@ function ns.Sync()
 	driver:SetAttribute("fc-dim", db.dimAlpha)
 	driver:SetAttribute("fc-idleAlpha", db.idleAlpha)
 	driver:SetAttribute("fc-tapTicks", db.doubleTapTicks)
+	driver:SetAttribute("fc-flyStick", db.flyoutStyle == "wheel" and 1 or 0)
 	driver:SetAttribute("fc-side-WL", db.sideWL)
 	driver:SetAttribute("fc-side-WR", db.sideWR)
 	driver:SetAttribute("fc-side-LR", db.sideLR)

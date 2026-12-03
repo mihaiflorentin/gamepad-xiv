@@ -788,12 +788,17 @@ end
 state.SEARCH_GAP = 3 -- seconds between searches
 local function DoSearch(reason)
 	if state.searching and GetTime() - state.searchStart < SEARCH_TIMEOUT then
+		if state.searchStart == GetTime() then
+			return -- started by this same press (a waiting search): this one is the same search
+		end
 		Log("search waits for the running one:", reason)
 		state.searchAgain = reason or "again"
 		return
 	end
 	state.searchAgain = nil
-	-- The game rate-limits searches: one more within 3 seconds of the last waits for the gap, once.
+	-- The game rate-limits searches: one more within 3 seconds of the last waits for the gap, then
+	-- for a button press (state.RunDeferredSearch): the game takes a search only from a press, never
+	-- from a timer or an event.
 	local since = state.searchStart and (GetTime() - state.searchStart)
 	if since and since >= 0 and since < state.SEARCH_GAP then
 		state.searchDeferred = reason or "again"
@@ -801,15 +806,13 @@ local function DoSearch(reason)
 			state.searchTimer = true
 			C_Timer.After(state.SEARCH_GAP - since, function()
 				state.searchTimer = nil
-				local again = state.searchDeferred
-				state.searchDeferred = nil
-				if again then
-					DoSearch(again .. " (after the gap)")
+				if state.searchDeferred then
+					SetStatus("Press any button to search again.")
 				end
 			end)
 		end
 		Log("search waits for the 3 s gap:", reason)
-		SetStatus("Searching in a moment: the game limits how often you can search.")
+		SetStatus("The game allows one search every 3 seconds.")
 		return
 	end
 	state.searchDeferred = nil
@@ -5155,6 +5158,13 @@ local function CreateWindow()
 				state.refreshDue = nil
 				DoSearch("auto refresh")
 			end
+			-- A search that had to wait (the 3 s gap, or one still running) runs from this press.
+			if state.searchDeferred and not state.searching and state.searchStart
+					and GetTime() - state.searchStart >= state.SEARCH_GAP then
+				local reason = state.searchDeferred
+				state.searchDeferred = nil
+				DoSearch(reason .. " (on a press)")
+			end
 			-- Typing a search: {PAD1}, {PAD2} and {PADRTRIGGER} leave the box, the text stays.
 			if window.findBox:HasFocus() and (name == "Accept" or name == "Back" or name == "Find") then
 				window.findBox:ClearFocus()
@@ -5626,11 +5636,12 @@ end
 
 -- The Chat setting: the game's chat, or the Chat window with a feed of new messages where the game's
 -- chat was. It also swaps the ring's Chat entry.
+local appliedOn -- what ApplyChatChoice last set
 function ns.ApplyChatChoice(reason)
 	if not ns.db then
 		return
 	end
-	local ours = ns.db.chatUI == "gxiv"
+	local ours = ns.ChatBoxOn()
 	if not feed then
 		feed = CreateFrame("Frame") -- runs the check below; the chat box itself is ChatBox.lua
 		-- The chat box shows what the game's main chat frame gets: chat, system lines, addon prints.
@@ -5693,7 +5704,21 @@ function ns.ApplyChatChoice(reason)
 	if ours then
 		C_Timer.After(2, function() ns.LogChatArea(reason or "applied") end)
 	end
+	appliedOn = ours
 end
+
+-- "Chatbox in gamepad mode": swaps the chats when the game goes in or out of gamepad mode.
+local modeWatch, modeElapsed = CreateFrame("Frame"), 0
+modeWatch:SetScript("OnUpdate", function(_, delta)
+	modeElapsed = modeElapsed + delta
+	if modeElapsed < 1 then
+		return
+	end
+	modeElapsed = 0
+	if ns.db and ns.db.chatUI == "pad" and appliedOn ~= nil and ns.ChatBoxOn() ~= appliedOn then
+		ns.ApplyChatChoice("gamepad mode changed")
+	end
+end)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -5912,10 +5937,10 @@ events:SetScript("OnEvent", function(_, event, ...)
 		end
 		Log(event, ours and "(ours)" or "(another window's)")
 		if state.searchAgain then
-			local reason = state.searchAgain
+			-- Searched again while this one ran: it goes with the next press (state.RunDeferredSearch).
+			state.searchDeferred = state.searchAgain .. " (waited)"
 			state.searchAgain = nil
-			DoSearch(reason .. " (waited)")
-			return
+			state.status = "Press any button to search again."
 		end
 		if window and window:IsShown() then
 			BuildResults()
@@ -5974,7 +5999,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 				Chats()[key].number = number
 			end
 		end
-		if ns.ChatTabTakes and not ns.ChatTabTakes(key, event, who) then
+		if ns.ChatTabTakes and not ns.ChatTabTakes(key, event, who, text) then
 			return -- a kind turned off in the tab's Messages (ChatBox.lua)
 		end
 		local sender = key ~= "#SYSTEM" and FullName(who) or nil

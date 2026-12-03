@@ -103,6 +103,8 @@ ns.DEFAULTS = {
 	spellbookAssign = true, -- Square in the spellbook puts the spell on a slot chosen on the crossbar
 	petLeftButton = "show", -- hunters and warlocks: Forever's pet commands button, "show", "hide" or "disable"
 	petRightButton = "show", -- and its pet spells button
+	flyoutX = 0, flyoutY = 60, -- the flyout menu's middle, from the screen's middle (move mode)
+	flyoutStyle = "list", -- the crossbar's flyout picker: "list", "wheel" or "row"
 	classMenuChord = "show", -- other classes: Forever's stance, form or aura menu from a trigger + shoulder, "show" or "disable"
 	dpadTargetCombat = "same",
 	airCircle = "clear", -- Circle while flying or swimming: "clear" (clears the target first, then descends) or "descend"
@@ -119,7 +121,7 @@ ns.DEFAULTS = {
 	lfgAsk = "ask", -- {PAD1} on a group: "ask" first, "send" the whisper, or "chat" opens LFG Filter's chat
 	changelogShow = "update", -- the changelog after an update: "update" (once after each) or "never"
 	chatMarker = 3, -- the raid marker ready-made chat messages go out between (1-8, the diamond), 0 for none
-	chatUI = "gxiv", -- "game" (the game's chat) or "gxiv" (the Chat window, with a feed where the game's chat was)
+	chatUI = "gxiv", -- "game" (the game's chat), "gxiv" (the Chat window, with a feed where the game's chat was) or "pad" (gxiv in gamepad mode only)
 	lfgChatLines = 100, -- LFG Filter: chat lines kept per conversation
 	lfgChatKeep = "month", -- LFG Filter: how long chat is kept: "day", "week", "month" or "never"
 	lfgFinder = "filter", -- the group finder the ring and the Group Finder key open: "filter" (LFG Filter) or "game"
@@ -772,6 +774,25 @@ function ns.IsGamepadUI()
 	return InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled()
 end
 
+-- The double tap window: secure clock ticks (0.2 seconds each) and the seconds shown for them.
+-- The first tick comes 0 to 0.2 seconds after the press, so 2 ticks is about 0.3 seconds.
+function ns.TapSeconds(ticks)
+	return string.format("%.1f", ticks * 0.2 - 0.1)
+end
+
+function ns.TapTicks(seconds)
+	if not seconds then
+		return nil
+	end
+	return math.max(2, math.min(10, math.floor((seconds + 0.1) / 0.2 + 0.5)))
+end
+
+-- The chat box replaces the game's chat: always ("gxiv"), or only while the game is in gamepad mode ("pad").
+function ns.ChatBoxOn()
+	local ui = ns.db and ns.db.chatUI
+	return ui == "gxiv" or (ui == "pad" and ns.IsGamepadUI() and true) or false
+end
+
 -- One-time changes to saved settings, in order. Each runs once per character profile: the number of
 -- the last one that ran is saved, so later versions never run it again and never undo what players
 -- set afterwards. Only add new entries at the end; never change or remove one that has shipped.
@@ -954,7 +975,7 @@ local SLASH_HELP = {
 	"/gxiv reset - put the bars back in their default place",
 	"/gxiv wxhb <L|R> <set> <L|R> - side shown by a double tap, e.g. /gxiv wxhb R 4 L",
 	"/gxiv exhb <LR|RL> <set> <L|R> - side shown by L2>R2 or R2>L2",
-	"/gxiv tap <2-6> - double tap window, in 0.2s ticks",
+	"/gxiv tap <2-10> - double tap window, in 0.2s ticks",
 	"/gxiv scale <0.5-1.5> - bar scale",
 	"/gxiv priority on | off - use if R2 does nothing in game",
 }
@@ -1033,7 +1054,7 @@ local function HandleSlash(message)
 		end
 	elseif command == "tap" then
 		local ticks = tonumber(a)
-		if ticks and ticks >= 2 and ticks <= 6 then
+		if ticks and ticks >= 2 and ticks <= 10 and ticks == math.floor(ticks) then
 			ns.db.doubleTapTicks = ticks
 			ns.Sync()
 		end

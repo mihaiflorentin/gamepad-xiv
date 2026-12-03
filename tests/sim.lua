@@ -14,6 +14,7 @@ local ALLOWED = {
 	UnitExists = function(unit) return unitsThatExist[unit] and 1 or nil end,
 	UnitIsDead = function(unit) return unitsThatExist["dead-" .. unit] end,
 	abs = math.abs,
+	math = math,
 	strfind = string.find,
 	GetActionInfo = function(slot)
 		if unitsThatExist["flyout" .. tostring(slot)] then
@@ -814,6 +815,45 @@ do
 	Check("flyout: B closed it", driver.attrs["fc-flyout"], "")
 	driver:RunAttribute("OpenFlyout", 99)
 	Check("flyout: unknown flyout stays closed", driver.attrs["fc-flyout"], "")
+
+	-- The Wheel style: the right stick points at a choice and letting go uses it.
+	driver.attrs["fc-flyStick"] = 0
+	driver:RunAttribute("OpenFlyout", 77)
+	Check("wheel: stick not taken in other styles", driver.bindings.PADRSTICKUP, nil)
+	driver:RunAttribute("CloseFlyout")
+	driver.attrs["fc-flyStick"] = 1
+	driver:RunAttribute("OpenFlyout", 77)
+	Check("wheel: stick up bound", driver.bindings.PADRSTICKUP, "CLICK GamepadXIVFlyStickUp:LeftButton")
+	local function Stick(dir)
+		return RunButton(S.FlyoutStickPre, { ["fc-dir"] = dir })
+	end
+	local up, upFn = Stick("Up")
+	local right, rightFn = Stick("Right")
+	Check("wheel: tilt doesn't cast", upFn(up, "LeftButton", true), false)
+	Check("wheel: up points at the first", driver.attrs["fc-stickPick"], 1)
+	-- Two choices: the second sits at the bottom, so right and down point at it.
+	rightFn(right, "LeftButton", true)
+	Check("wheel: up-right still the first", driver.attrs["fc-stickPick"], 1)
+	local down, downFn = Stick("Down")
+	Check("wheel: release with a direction still held waits", upFn(up, "LeftButton", false), false)
+	downFn(down, "LeftButton", true)
+	Check("wheel: down-right points at the second", driver.attrs["fc-stickPick"], 2)
+	Check("wheel: another release still waits", rightFn(right, "LeftButton", false), false)
+	local _, message = downFn(down, "LeftButton", false)
+	Check("wheel: last release uses it", message, "close")
+	Check("wheel: the second choice's spell", down.attrs.spell, 1002)
+	Check("wheel: cast as a spell", down.attrs.type, "spell")
+	driver:RunAttribute("CloseFlyout")
+	Check("wheel: stick free again", driver.bindings.PADRSTICKUP, nil)
+	-- A pet menu entry casts the pet action slot.
+	driver.attrs["fly-petL-count"] = 1
+	driver.attrs["fly-petL-1"] = 4
+	driver.attrs["fly-petL-type-1"] = "pet"
+	driver:RunAttribute("OpenFlyout", "petL")
+	Check("pet menu: pet action", driver.refs.flyoutPick1.attrs.type, "pet")
+	Check("pet menu: its slot", driver.refs.flyoutPick1.attrs.action, 4)
+	driver:RunAttribute("CloseFlyout")
+	driver.attrs["fc-flyStick"] = nil
 	unitsThatExist.flyout208 = nil
 	Wait(R2, 3)
 end
@@ -1151,24 +1191,75 @@ end
 driver.attrs["fc-petOff-R"] = nil
 driver.attrs["fc-petChords"] = 0
 
--- A Disabled stance, form or aura menu doesn't open from a trigger chord, only from L1 + R3.
+-- Forever's class menus open the addon's picker instead. A Disabled stance, form or aura menu
+-- doesn't open from a trigger chord, only from L1 + R3.
 do
-	local classClick = assert(loadstring("local self, button, down, control = ...\n" .. S.ClassMenuClick))
+	local classClick = assert(loadstring('local side = "R"\nlocal self, button, down, control = ...\n' .. S.ClassMenuClick))
 	setfenv(classClick, setmetatable({}, { __index = ALLOWED }))
 	local layer = driver.attrs["fc-layer"]
+	driver.attrs["fc-classFlyout-R"] = 269
+	driver.attrs["fly-269-count"] = 2
+	driver.attrs["fly-269-1"], driver.attrs["fly-269-2"] = 2457, 71
+	driver.refs.flyoutPick1, driver.refs.flyoutPick2 = NewFrame("pick1"), NewFrame("pick2")
+	local function Opened(down)
+		driver.attrs["fc-flyout"] = ""
+		local result = classClick({}, "LeftButton", down ~= false, driver)
+		return result == false and driver.attrs["fc-flyout"] == 269
+	end
 	driver.attrs["fc-classMenuOff"] = 1
 	driver.attrs["fc-layer"] = "R"
-	Check("class menu disabled: R2 + R1 click stopped", classClick({}, "LeftButton", true, driver), false)
+	Check("class menu disabled: R2 + R1 doesn't open it", Opened(), false)
+	driver.attrs["fc-layer"] = "RL"
+	Check("class menu disabled: both triggers, R1 doesn't open it", Opened(), false)
+	-- Toggle mode: a second R2 press un-latches the bar while R2 is still down.
+	local rDown = driver.attrs["fc-rDown"]
+	driver.attrs["fc-layer"] = "BASE"
+	driver.attrs["fc-rDown"] = 1
+	Check("class menu disabled: trigger down with no top bar, doesn't open", Opened(), false)
+	driver.attrs["fc-rDown"] = rDown
 	driver.attrs["fc-layer"] = "L1"
-	Check("class menu disabled: L1 + R3 opens it", classClick({}, "LeftButton", true, driver), nil)
-	driver.attrs["fc-petChords"] = 1
-	driver.attrs["fc-layer"] = "L"
-	Check("class menu disabled: pet classes untouched", classClick({}, "LeftButton", true, driver), nil)
-	driver.attrs["fc-petChords"] = nil
+	Check("class menu disabled: L1 + R3 opens the picker", Opened(), true)
 	driver.attrs["fc-classMenuOff"] = 0
 	driver.attrs["fc-layer"] = "WR"
-	Check("class menu on: opens", classClick({}, "LeftButton", true, driver), nil)
+	Check("class menu on: opens the picker", Opened(), true)
+	Check("class menu: the chord's release does nothing", Opened(false), false)
+	driver.attrs["fc-flyout"] = 269
+	classClick({}, "LeftButton", true, driver)
+	Check("class menu: a second press closes it", driver.attrs["fc-flyout"], "")
+	driver.attrs["fc-petChords"] = 1
+	driver.attrs["fc-petOff-R"] = 1
+	Check("pet menu Disabled: doesn't open", Opened(), false)
+	driver.attrs["fc-petOff-R"] = nil
+	Check("pet classes: opens the picker", Opened(), true)
+	driver.attrs["fc-petChords"] = nil
+
+	-- Forever's chord opens its own menu directly: the picker opens when that menu shows.
+	local popupOpen = assert(loadstring('local message = "R"\nlocal self, control = ...\nlocal side = message\n' .. S.ClassPopupOpen))
+	setfenv(popupOpen, setmetatable({}, { __index = ALLOWED }))
+	local popup = NewFrame("popup")
+	popup.shown = true
+	function popup:IsShown() return self.shown end
+	function popup:Hide() self.shown = false end
+	driver.attrs["fc-flyout"] = ""
+	driver.attrs["fc-classMenuOff"] = 0
+	popupOpen(popup, driver)
+	Check("chord: picker opens with Forever's menu", driver.attrs["fc-flyout"], 269)
+	driver.attrs["fc-flyout"] = ""
+	driver.attrs["fc-classMenuOff"] = 1
+	popupOpen(popup, driver)
+	Check("chord: Disabled stance menu opens nothing", driver.attrs["fc-flyout"], "")
+	driver.attrs["fc-classMenuOff"] = 0
+	driver.attrs["fc-petChords"] = 1
+	driver.attrs["fc-petOff-R"] = 1
+	popupOpen(popup, driver)
+	Check("chord: Disabled pet menu closes Forever's", popup.shown, false)
+	Check("chord: Disabled pet menu opens nothing", driver.attrs["fc-flyout"], "")
+	driver.attrs["fc-petOff-R"] = nil
+	driver.attrs["fc-petChords"] = nil
 	driver.attrs["fc-classMenuOff"] = nil
+	driver.attrs["fc-classFlyout-R"] = nil
+	driver.attrs["fc-flyout"] = ""
+	driver:RunAttribute("ApplyLayer")
 	driver.attrs["fc-layer"] = layer
 end
 

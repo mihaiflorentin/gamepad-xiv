@@ -90,7 +90,11 @@ Turn it off with `Show interact prompt`, and move it with the `INTERACT PROMPT` 
 
 ## Flyouts
 
-Spells that open a list, such as Aspect, show a panel when you press their slot, including in combat. Each choice has its own button, in this order: A / Cross, X / Square, Y / Triangle, then D-pad up, right, down, left. B / Circle cancels, and you can release the trigger before choosing.
+Spells that open a list, such as Aspect, show a menu when you press their slot, including in combat. Each choice has its own button, in this order: A / Cross, X / Square, Y / Triangle, then D-pad up, right, down, left. B / Circle cancels, and you can release the trigger before choosing.
+
+Forever's pet commands, pet spells, and stance, form and aura menus open in the same menu, from their usual buttons. Each choice shows its name; the one in use (your pet's stance, your aura or form) glows green, and pet spells show their autocast.
+
+**Flyout menu style** (General tab > Class menus): List (one per line), Wheel (a circle; tilt the right stick toward a choice and let go to use it, also in combat), Row, or Bars (laid out like the crossbar). Move bars places the menu anywhere on the screen.
 
 The list shows the highest known rank of each spell, up to 7 choices. It is prepared out of combat, so a spell learned during combat appears afterwards. Clicking the slot with the mouse opens Blizzard's own list.
 
@@ -185,7 +189,7 @@ The addon has its own settings window, with the settings on tabs in a column on 
 | L1 + R3 / R1 + L3 | the same choices as L3 / R3. A class menu the class does not have falls back to the stick's own action | Pet commands / forms menu / Pet spells / stances menu |
 | L1 + left stick forward | the same choices as L3 / R3. Pressing L1 while already moving forward also starts auto-run, but only while this is Auto-run | Auto-run |
 | L1 + right stick | Zoom (up zooms in), Zoom (up zooms out) or Turn the camera as usual | Zoom (up zooms in) |
-| Double tap window | window in 0.2 s steps (2-6) | 3 |
+| Double tap window | in seconds, 0.3 to 1.9 in 0.2 s steps; A / Cross or a click on the value types it in | 0.5 |
 | Hold B / Circle to walk | walks while the button is held | on |
 | Force the addon's buttons | a fix for when holding L2 or R2 doesn't show the crossbar: the addon's bindings then win over every other binding (priority override bindings). Menus may stop answering the D-pad and face buttons while it is on | off |
 
@@ -239,7 +243,7 @@ The menu closes on a click elsewhere and when you enter combat. The same entry a
 | `/gxiv reset` | puts the bars back in their default place |
 | `/gxiv wxhb <L\|R> <set> <L\|R>` | the side a double tap shows, for example `/gxiv wxhb R 4 L` |
 | `/gxiv exhb <LR\|RL> <set> <L\|R>` | the side Expanded Hold shows, for example `/gxiv exhb LR 5 R` |
-| `/gxiv tap <2-6>` | double tap window, in 0.2 s steps |
+| `/gxiv tap <2-10>` | double tap window, in 0.2 s ticks |
 | `/gxiv scale <0.5-1.5>` | crossbar scale |
 | `/gxiv priority on\|off` | Force the addon's buttons |
 | `/gxiv minimap` | shows or hides the minimap icon |

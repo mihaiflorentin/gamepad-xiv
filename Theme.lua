@@ -691,6 +691,27 @@ local function HookCastAnim(button)
 	end
 end
 
+-- The slot art of the current theme, for pictures of slots outside the crossbar (the flyout picker's
+-- Bars style): the icon's mask and size (fraction of the slot), and the slot's frame, as an atlas or
+-- a file with its size and color.
+function ns.SlotLook()
+	local theme = CurrentTheme()
+	local modern = MODERN[theme]
+	if modern then
+		local frame = modern.frame
+		local r, g, b, a = frame[3], frame[4], frame[5], frame[6]
+		if r == "accent" then
+			r, g, b, a = 1, 0.82, 0.25, g
+		end
+		return { mask = modern.mask, icon = modern.icon, file = frame[1], size = frame[2], r = r, g = g, b = b, a = a }
+	end
+	local shape = (theme == "round") and CIRCLE or SQUARE
+	if theme == "minimal" then
+		return { mask = MINIMAL.mask, icon = 1 - MINIMAL.inset * 2, atlas = SQUARE.normal, size = 1 }
+	end
+	return { mask = shape.mask, icon = 1 - shape.inset * 2, atlas = shape.normal, size = 1 }
+end
+
 local function ApplyToButton(button, index, theme)
 	SaveOriginal(button)
 	GetExtras(button)

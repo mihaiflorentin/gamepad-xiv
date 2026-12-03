@@ -836,6 +836,8 @@ local function ApplyBindings()
 		-- The channel tabs menu while browsing.
 		BindKey("PADDUP", "Up")
 		BindKey("PADDDOWN", "Down")
+		BindKey("PADDLEFT", "BrowseLeft") -- pages (MenuPage)
+		BindKey("PADDRIGHT", "BrowseRight")
 		BindKey("PAD1", "Send")
 		BindKey("PAD2", "Back")
 		BindKey("PAD3", "Back")
@@ -2679,8 +2681,8 @@ end
 
 -- Whether a tab's conversation takes one of its own lines (LfgFilter.lua asks): System and loot
 -- leaves out the kinds turned off there.
-function ns.ChatTabTakes(key, event, who)
-	if TabKinds.OthersCraft(event, who) then
+function ns.ChatTabTakes(key, event, who, text)
+	if TabKinds.OthersCraft(event, who) or TabKinds.OwnCraftCopy(event, text) then
 		return false
 	end
 	if key ~= "#SYSTEM" or not ns.db then
@@ -2697,6 +2699,17 @@ function TabKinds.OthersCraft(event, who)
 	end
 	local me = UnitName and UnitName("player")
 	return (Ambiguate and Ambiguate(who, "short") or who:match("^[^-]+")) ~= me
+end
+
+-- Your own "You create Light Leather." comes with the loot line "You create: [Light Leather]." for the
+-- same item, which has the link, so the plain one is left out.
+function TabKinds.OwnCraftCopy(event, text)
+	if event ~= "CHAT_MSG_TRADESKILLS" or type(text) ~= "string" or Secret(text) then
+		return false
+	end
+	local format = type(TRADESKILL_LOG_FIRSTPERSON) == "string" and TRADESKILL_LOG_FIRSTPERSON or "You create %s."
+	local prefix = format:match("^(.-)%%s")
+	return prefix ~= nil and prefix ~= "" and text:sub(1, #prefix) == prefix
 end
 
 -- The tabs with kinds besides their own: System and loot (its progress lines come from several
@@ -2727,7 +2740,7 @@ function TabKinds.OnEvent(_, event, ...)
 		return
 	end
 	-- Channel notices are codes (YOU_CHANGED), not text: the game's chat words them.
-	if event == "CHAT_MSG_CHANNEL_NOTICE" or TabKinds.OthersCraft(event, sender) then
+	if event == "CHAT_MSG_CHANNEL_NOTICE" or TabKinds.OthersCraft(event, sender) or TabKinds.OwnCraftCopy(event, text) then
 		return
 	end
 	local kind = TabKinds.Of(event, (select(9, ...)))
@@ -3852,7 +3865,7 @@ do
 	local told
 
 	local function On()
-		return input and ns.db and ns.db.chatUI == "gxiv" and true or false
+		return input and ns.ChatBoxOn() and true or false
 	end
 
 	-- The game's chat box is open to type in (as LfgFilter.lua tells it). In the "im" chat style the

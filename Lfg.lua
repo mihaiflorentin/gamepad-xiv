@@ -529,7 +529,9 @@ function ns.SetupLfg()
 	end)
 	if LFGBrowseFrame.CreateSearchEntryMenu then
 		hooksecurefunc(LFGBrowseFrame, "CreateSearchEntryMenu", function(_, entry)
-			PlaceEntryMenuTwice(entry)
+			if ns.IsGamepadUI() then
+				PlaceEntryMenuTwice(entry)
+			end
 		end)
 	end
 

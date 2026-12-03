@@ -244,7 +244,7 @@ local function BuildTabs()
 				{ type = "check", key = "enabled", label = "Enable layout",
 					tip = "Replaces Forever's action bar with the cross hotbars. Turn off to get Forever's bar back. Only works with the game's gamepad UI on." },
 				{ type = "action", label = "Bar positions", button = "Move bars", run = CloseAnd(function() ns.ToggleMove() end),
-					tip = "Unlocks the bars so you can drag them anywhere on the screen with the mouse." },
+					tip = "Unlocks the bars so you can drag them anywhere on the screen with the mouse, along with the interact prompt, the loot roll window, the chat box and the flyout menu." },
 				{ type = "check", key = "moveBarsSeparately", label = "Move bars separately",
 					tip = "Off: Move bars carries all four bars together. On: each bar is dragged on its own; Shift + drag still moves them all." },
 				{ type = "action", label = "Changelog", button = "Show the changelog", run = CloseAnd(function() ns.ShowChangelog() end),
@@ -273,6 +273,9 @@ local function BuildTabs()
 					tip = "In the spellbook, {PAD3} on an ability lets you choose its slot on the crossbar, on any set, instead of Forever's Bind to Action Bar. The spellbook closes and you choose the slot." },
 				{ type = "spacer", label = "" },
 				{ type = "header", label = "CLASS MENUS" },
+				{ type = "choice", key = "flyoutStyle", label = "Flyout menu style",
+					choices = function() return { { "list", "List" }, { "wheel", "Wheel" }, { "row", "Row" }, { "bars", "Bars" } } end,
+					tip = "How a menu of abilities shows its choices: a flyout on the crossbar, such as Aspects, and the pet, stance, form and aura menus, which open in it instead of Forever's. List: one per line with its name. Wheel: the icons in a circle; tilt the right stick to a choice and let go to use it. Row: the icons side by side. Bars: like the crossbar, each choice on the slot of its button. Each choice shows the button that uses it, and every style works in combat." },
 				{ type = "choice", key = "classMenuChord", label = "Stance, form and aura menu",
 					choices = function() return { { "show", "Opens" }, { "disable", "Disabled" } } end,
 					tip = "Warriors, druids, paladins and other classes with Forever's stance, form or aura menu: what happens when a trigger is held and the shoulder on its side is pressed. Disabled: the menu doesn't open, so {PADLTRIGGER} + {PADLSHOULDER} and {PADRTRIGGER} + {PADRSHOULDER} only target enemies. {PADLSHOULDER} + {PADRSTICK} and {PADRSHOULDER} + {PADLSTICK} still open it. Hunters and warlocks use the two pet menu settings below." },
@@ -315,9 +318,9 @@ local function BuildTabs()
 				local rows = {
 					{ type = "header", label = "CHAT" },
 					{ type = "choice", key = "chatUI", label = "Chat",
-						choices = function() return { { "game", "The game's" }, { "gxiv", "Chatbox (controller)" } } end,
+						choices = function() return { { "game", "The game's" }, { "gxiv", "Chatbox (controller)" }, { "pad", "Chatbox in gamepad mode" } } end,
 						onChange = function() if ns.ApplyChatChoice then ns.ApplyChatChoice("setting") end end,
-						tip = "Chatbox: the chat box replaces the game's chat, with tabs for channels, whispers and the combat log. Enter or {PADBACK} starts typing, {PAD1} sends, {PAD2} scrolls with {PADDUP} / {PADDDOWN}. The hints under the box show the rest." },
+						tip = "Chatbox: the chat box replaces the game's chat, with tabs for channels, whispers and the combat log. Enter or {PADBACK} starts typing, {PAD1} sends, {PAD2} scrolls with {PADDUP} / {PADDDOWN}. The hints under the box show the rest. Chatbox in gamepad mode: the chat box only while the game is in gamepad mode, the game's chat otherwise." },
 					{ type = "check", key = "chatLinks", label = "Link items in chat",
 						tip = "{PAD1} on an item, spell or quest link in chat opens it, a Shift-click on an item puts its link in an open, empty chat box, and a link Shift-clicked with chat closed goes in when chat opens next (the chat box's, while it replaces the game's chat). If you get \"action blocked\" errors, try turning this off, as it runs the game's chat code." },
 					{ type = "action", label = "Chat window", button = "Open",
@@ -766,8 +769,25 @@ local function BuildTabs()
 					tip = "Hold: selected while the trigger is held. Toggle: stays selected until pressed again, also after a double tap. Mixed: a tap toggles and a hold holds." },
 				{ type = "check", key = "wxhbReturn", label = "Return to the bottom bar after using the top bar",
 					tip = "After using an ability on a top bar (double tap {PADLTRIGGER} or {PADRTRIGGER}), the bottom bar of that trigger comes back without letting go of the trigger, like FFXIV's \"Return to XHB after WXHB input\"." },
-				{ type = "number", key = "doubleTapTicks", label = "Double tap window", min = 2, max = 6, step = 1,
-					tip = "How long you have for the second tap of a double tap: 2 is about 0.3 seconds, each step adds 0.2. In combat the window can be shorter, as target changes speed up the game's clock. Raise it if double taps are missed. Pressing a trigger again right after using its bar is never a double tap." },
+				{ type = "number", key = "doubleTapTicks", label = "Double tap window", min = 2, max = 10, step = 1,
+					format = function(ticks) return ns.TapSeconds(ticks) .. " s" end,
+					typed = function()
+						OpenTextDialog("Double tap window", "Seconds, from 0.3 to 1.9", ns.TapSeconds(ns.db.doubleTapTicks),
+							"The game times it in steps of 0.2 seconds, so the value goes to the nearest of 0.3, 0.5, 0.7 and so on up to 1.9. The default is 0.5.",
+							function(text)
+								local ticks = ns.TapTicks(tonumber(((text or ""):gsub(",", "."))))
+								if ticks then
+									ns.db.doubleTapTicks = ticks
+									ns.Sync()
+								end
+								UpdateRows()
+							end, nil, true,
+							function(text, delta)
+								local ticks = ns.TapTicks(tonumber(((text or ""):gsub(",", ".")))) or ns.db.doubleTapTicks
+								return ns.TapSeconds(math.max(2, math.min(10, ticks + delta)))
+							end)
+					end,
+					tip = "How long you have for the second tap of a double tap. {PAD1} or a click on the value opens a box to type it in, where {PADDUP} / {PADDDOWN} also change it; {PADDLEFT} / {PADDRIGHT} change it here. The game's secure clock ticks every 0.2 seconds, so only steps of 0.2 are possible: 0.3, 0.5 (the default), 0.7, up to 1.9. In combat the window can be shorter, as target changes speed up the game's clock. Raise it if double taps are missed. Pressing a trigger again right after using its bar is never a double tap." },
 				{ type = "spacer", label = "" },
 				{ type = "header", label = "STICKS" },
 				{ type = "choice", key = "l3Action", label = "{PADLSTICK} (press left stick)", choices = StickChoices,
@@ -1076,6 +1096,8 @@ local function ActivateRow(row)
 		row.run()
 	elseif row.dropdown then
 		ToggleList(row, rowFrames[cursor - scroll].dropdown)
+	elseif row.typed then
+		row.typed()
 	else
 		StepRow(row, 1)
 	end
@@ -1234,6 +1256,10 @@ local function CreateRowFrame(index)
 	frame.value:SetPoint("RIGHT", frame.next, "LEFT", -4, 0)
 	frame.value:SetWidth(170)
 	frame.prev:SetPoint("RIGHT", frame.value, "LEFT", -4, 0)
+	-- A number that can be typed: a click on it opens the box to type in, as {PAD1} does.
+	frame.valueButton = CreateFrame("Button", nil, frame)
+	frame.valueButton:SetAllPoints(frame.value)
+	frame.valueButton:Hide()
 
 	-- A dropdown in place of the arrows, for choices with many options.
 	frame.dropdown = CreateFlatButton(frame, 226, 24)
@@ -1305,6 +1331,12 @@ local function CreateRowFrame(index)
 	frame.next:SetScript("OnClick", function()
 		cursor = scroll + index
 		StepRow(frame.row, 1, IsShiftKeyDown())
+	end)
+	frame.valueButton:SetScript("OnClick", function()
+		cursor = scroll + index
+		if frame.row and frame.row.typed then
+			frame.row.typed()
+		end
 	end)
 	frame.action:SetScript("OnClick", function()
 		cursor = scroll + index
@@ -1496,6 +1528,7 @@ function UpdateRows()
 			frame.prev:SetShown(stepped)
 			frame.next:SetShown(stepped)
 			frame.value:SetShown(stepped or row.type == "info")
+			frame.valueButton:SetShown(row.typed and true or false)
 			frame.dropdown:SetShown(dropdown and true or false)
 			frame.action:SetShown(row.type == "action")
 			if row.type == "check" then
@@ -1515,7 +1548,7 @@ function UpdateRows()
 				frame.value:SetText(text)
 				frame.dropdown.text:SetText(choices[choiceIndex][3] and ChoiceText({ nil, text, choices[choiceIndex][3] }) or text)
 			elseif row.type == "number" then
-				frame.value:SetText(FormatNumber(ns.db[row.key]))
+				frame.value:SetText(row.format and row.format(ns.db[row.key]) or FormatNumber(ns.db[row.key]))
 			elseif row.type == "action" then
 				frame.action:SetText(row.button)
 			elseif row.type == "info" then
@@ -2153,7 +2186,7 @@ local function CreateDialog()
 				box:ClearFocus()
 			end
 		else
-			hint:SetText(ButtonText("{PAD1} " .. (mode == "text" and (dialog.textButton or "Save"):lower() or mode == "page" and "save" or "add") .. "   {PAD2} " .. (mode == "command" and "back" or "cancel"), 18))
+			hint:SetText(ButtonText((mode == "text" and dialog.textStep and "{PADDUP}{PADDDOWN} change   " or "") .. "{PAD1} " .. (mode == "text" and (dialog.textButton or "Save"):lower() or mode == "page" and "save" or "add") .. "   {PAD2} " .. (mode == "command" and "back" or "cancel"), 18))
 			search:ClearFocus()
 			if shownFields[1] and not (shownFields[1]:HasFocus() or (shownFields[2] and shownFields[2]:HasFocus()) or (shownFields[3] and shownFields[3]:HasFocus())) then
 				shownFields[1]:SetFocus()
@@ -2265,6 +2298,11 @@ local function CreateDialog()
 			if box:HasFocus() then
 				focused = n
 			end
+		end
+		-- A number to type: the D-pad steps it up and down instead.
+		if dialog.mode == "text" and dialog.textStep and (name == "Up" or name == "Down") then
+			dialog.name:SetText(dialog.textStep(dialog.name:GetText(), name == "Up" and 1 or -1))
+			return
 		end
 		if (name == "Up" or name == "Down") and #shownFields > 0 then
 			local step = name == "Up" and -2 or 0
@@ -2402,8 +2440,9 @@ local function CreateDialog()
 	-- A single line of text for a setting: title, the field's label, the current text, a help line
 	-- under it and what to do with the saved text.
 	-- button names the save button; select highlights the text, for copying it.
-	function OpenTextDialog(title, label, value, help, onSave, button, select)
+	function OpenTextDialog(title, label, value, help, onSave, button, select, step)
 		dialog.textLabel, dialog.textHelp, dialog.onTextSave, dialog.textButton = label, help, onSave, button
+		dialog.textStep = step
 		Open("text", title, button or "Save")
 		dialog.name:SetMaxLetters(0)
 		dialog.name:SetMaxBytes(0)
