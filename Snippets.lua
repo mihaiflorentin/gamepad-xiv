@@ -921,10 +921,22 @@ S.OpenFlyout = [[
 	for n = 1, count do
 		local pick = self:GetFrameRef("flyoutPick" .. n)
 		local value = self:GetAttribute("fly-" .. flyoutID .. "-" .. n)
-		if self:GetAttribute("fly-" .. flyoutID .. "-type-" .. n) == "pet" then
+		local kind = self:GetAttribute("fly-" .. flyoutID .. "-type-" .. n)
+		-- A druid's form you're already in: picking it shifts back to caster form.
+		local form = self:GetAttribute("fly-" .. flyoutID .. "-form-" .. n)
+		if form and SecureCmdOptionParse("[form:" .. form .. "] 1; 0") == "1" then
+			kind = "macro"
+			value = "/cancelform"
+		end
+		if kind == "pet" then
 			pick:SetAttribute("type", "pet")
 			pick:SetAttribute("action", value)
 			pick:SetAttribute("spell", nil)
+		elseif kind == "macro" then
+			pick:SetAttribute("type", "macro")
+			pick:SetAttribute("macrotext", value)
+			pick:SetAttribute("spell", nil)
+			pick:SetAttribute("action", nil)
 		else
 			pick:SetAttribute("type", "spell")
 			pick:SetAttribute("spell", value)
@@ -1009,6 +1021,7 @@ S.FlyoutStickPre = [[
 	self:SetAttribute("type", source:GetAttribute("type"))
 	self:SetAttribute("spell", source:GetAttribute("spell"))
 	self:SetAttribute("action", source:GetAttribute("action"))
+	self:SetAttribute("macrotext", source:GetAttribute("macrotext"))
 	return nil, "close"
 ]]
 

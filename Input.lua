@@ -2291,6 +2291,19 @@ function ns.UpdateClassFlyouts()
 			menus[side] = { id = id, entries = GetFlyoutSpells(id) }
 		end
 	end
+	-- A druid's form picked again shifts back, as in Forever's own menu: casting a form you're in
+	-- doesn't on this client, so the menu notes each form's index and OpenFlyout swaps the form
+	-- you're in for /cancelform.
+	local formIndex = {}
+	if UnitClassBase("player") == "DRUID" then
+		for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms()) or 0 do
+			local _, _, _, spellID = GetShapeshiftFormInfo(i)
+			local name = spellID and C_Spell.GetSpellName(spellID)
+			if name then
+				formIndex[name] = i
+			end
+		end
+	end
 	for _, side in ipairs({ "L", "R" }) do
 		local menu = menus[side]
 		driver:SetAttribute("fc-classFlyout-" .. side, menu and menu.id or nil)
@@ -2299,8 +2312,11 @@ function ns.UpdateClassFlyouts()
 			driver:SetAttribute("fly-" .. menu.id .. "-count", #menu.entries)
 			for n, entry in ipairs(menu.entries) do
 				local pet = type(entry) == "table"
+				local name = not pet and C_Spell.GetSpellName(entry)
+				local form = name and formIndex[name]
 				driver:SetAttribute("fly-" .. menu.id .. "-" .. n, pet and entry.pet or entry)
 				driver:SetAttribute("fly-" .. menu.id .. "-type-" .. n, pet and "pet" or nil)
+				driver:SetAttribute("fly-" .. menu.id .. "-form-" .. n, form or nil)
 			end
 		end
 	end
@@ -2311,6 +2327,7 @@ do
 	petWatch:RegisterEvent("PET_BAR_UPDATE")
 	petWatch:RegisterUnitEvent("UNIT_PET", "player")
 	petWatch:RegisterEvent("SPELLS_CHANGED")
+	petWatch:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 	petWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
 	petWatch:SetScript("OnEvent", function(_, event)
 		if event ~= "PLAYER_REGEN_ENABLED" or classFlyoutsPending then

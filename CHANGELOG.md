@@ -1,5 +1,11 @@
 # Gamepad XIV
 
+## v0.1.36
+
+### Fixes
+
+- Picking the druid form you're already in shifts you back to caster form again.
+
 ## v0.1.35
 
 ### New

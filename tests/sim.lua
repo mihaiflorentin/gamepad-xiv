@@ -27,6 +27,10 @@ local ALLOWED = {
 	IsSwimming = function() return unitsThatExist.swimming end,
 	PlayerInCombat = function() return unitsThatExist.combat end,
 	SecureCmdOptionParse = function(text)
+		local form = text:match("^%[form:(%d+)%]")
+		if form then
+			return unitsThatExist.form == tonumber(form) and "1" or "0"
+		end
 		local unit, conditions = text:match("%[@([%w]+)(.-)%]")
 		-- Like the game: a missing unit satisfies nodead, but never harm.
 		local plate = unitsThatExist[unit]
@@ -854,6 +858,20 @@ do
 	Check("pet menu: its slot", driver.refs.flyoutPick1.attrs.action, 4)
 	driver:RunAttribute("CloseFlyout")
 	driver.attrs["fc-flyStick"] = nil
+	-- A druid's form menu: the form you're in shifts back instead.
+	driver.attrs["fly-262-count"] = 2
+	driver.attrs["fly-262-1"], driver.attrs["fly-262-form-1"] = 5487, 1
+	driver.attrs["fly-262-2"], driver.attrs["fly-262-form-2"] = 768, 3
+	unitsThatExist.form = 3
+	driver:RunAttribute("OpenFlyout", 262)
+	Check("druid: another form casts", driver.refs.flyoutPick1.attrs.spell, 5487)
+	Check("druid: the form you're in cancels", driver.refs.flyoutPick2.attrs.type, "macro")
+	Check("druid: with /cancelform", driver.refs.flyoutPick2.attrs.macrotext, "/cancelform")
+	driver:RunAttribute("CloseFlyout")
+	unitsThatExist.form = nil
+	driver:RunAttribute("OpenFlyout", 262)
+	Check("druid: in caster form it casts", driver.refs.flyoutPick2.attrs.type, "spell")
+	driver:RunAttribute("CloseFlyout")
 	unitsThatExist.flyout208 = nil
 	Wait(R2, 3)
 end

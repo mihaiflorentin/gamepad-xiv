@@ -3,6 +3,10 @@ local _, ns = ...
 -- Generated from CHANGELOG.md by tools/make_changelog.py. Do not edit; run the script instead.
 -- Newest first. Each line is { kind, text }: "h" a section, "-" an entry, "--" a sub-entry.
 ns.CHANGELOG = {
+	{ version = "v0.1.36", lines = {
+		{ "h", "Fixes" },
+		{ "-", "Picking the druid form you're already in shifts you back to caster form again." },
+	} },
 	{ version = "v0.1.35", lines = {
 		{ "h", "New" },
 		{ "-", "Chat can be set to use the custom chatbox only while the game is in gamepad mode." },
