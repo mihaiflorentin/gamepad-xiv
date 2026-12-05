@@ -63,19 +63,4 @@ parent = nil
 state.ReturnComment()
 assert(parent == nil, "given back once")
 
--- The last notes: newest first, five kept, the same note (any case) only once.
-ns.db = ns.db or {}
-ns.db.lfgNotes = nil
-assert(state.RecentNotesText():find("once you list", 1, true), "no notes yet")
-for _, note in ipairs({ "one", "two", "three", "four", "five", "six" }) do
-	state.RememberNote(note)
-end
-assert(#ns.db.lfgNotes == 5 and ns.db.lfgNotes[1] == "six" and ns.db.lfgNotes[5] == "two", "five kept, newest first")
-state.RememberNote("FOUR")
-assert(#ns.db.lfgNotes == 5 and ns.db.lfgNotes[1] == "FOUR" and ns.db.lfgNotes[3] == "five", "a note again moves up, once")
-state.RememberNote("  ")
-state.RememberNote("a\nb")
-assert(ns.db.lfgNotes[1] == "a b", "one line; empty notes skipped")
-assert(state.RecentNotesText():find("1.", 1, true), "listed")
-
 print("lfgnote: all checks passed")

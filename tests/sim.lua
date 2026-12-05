@@ -16,11 +16,12 @@ local ALLOWED = {
 	abs = math.abs,
 	math = math,
 	strfind = string.find,
+	tostring = tostring,
 	GetActionInfo = function(slot)
 		if unitsThatExist["flyout" .. tostring(slot)] then
 			return "flyout", 77
 		end
-		return "spell"
+		return "spell", slot
 	end,
 	IsMounted = function() return unitsThatExist.mounted end,
 	IsFlying = function() return unitsThatExist.flying end,
@@ -117,7 +118,7 @@ local function NewFrame(name)
 end
 
 local driver = NewFrame("GamepadXIVDriver")
-for _, key in ipairs({ "ApplyLayer", "BindAll", "UpdateTargetBindings", "UpdateYield", "OnTrigger", "UpdateTriggerLayer", "ReturnFromTop", "BeginEdit", "EndEdit", "SetSoft", "ReturnToGroupUnit", "UpdateForm", "CycleGroup", "PartyCycleUnit", "SelectGroupUnit", "MoveFrameCursor", "OpenFlyout", "CloseFlyout", "SetClear", "HoldStart", "HoldStop", "HoldTick" }) do
+for _, key in ipairs({ "ApplyLayer", "BindAll", "UpdateTargetBindings", "UpdateYield", "OnTrigger", "UpdateTriggerLayer", "ReturnFromTop", "BeginEdit", "EndEdit", "SetSoft", "ReturnToGroupUnit", "UpdateForm", "CycleGroup", "PartyCycleUnit", "SelectGroupUnit", "MoveFrameCursor", "OpenFlyout", "CloseFlyout", "SetClear", "HoldStart", "HoldStop", "HoldTick", "SetGroundPending", "GroundTick" }) do
 	driver.attrs[key] = S[key]
 end
 
@@ -1169,6 +1170,53 @@ driver:RunAttribute("UpdateTargetBindings"); driver:RunAttribute("ApplyLayer")
 Check("cross: default is Forever's", driver.bindings.PAD1, "BASE_PAD1")
 unitsThatExist.target = nil
 driver:RunAttribute("UpdateTargetBindings"); driver:RunAttribute("ApplyLayer")
+
+-- A ground spell pressed in a fight: Cross places its spot, since the watcher can't rebind then.
+do
+	local groundTicker = NewFrame("GamepadXIVGroundTicker")
+	driver.refs.groundTicker = groundTicker
+	local channelFn = assert(loadstring("local self, stateid, newstate = ...\n" .. S.OnStateChannel))
+	setfenv(channelFn, setmetatable({}, { __index = ALLOWED }))
+	local fightFn = assert(loadstring("local self, stateid, newstate = ...\n" .. S.OnStateCombat))
+	setfenv(fightFn, setmetatable({}, { __index = ALLOWED }))
+	driver.attrs["fc-crossEnemy"] = "CLICK GamepadXIVCrossShoot:LeftButton"
+	driver.attrs["fc-ground-spell-205"] = 1
+	unitsThatExist.target = "enemy"
+	unitsThatExist.combat = true
+	driver:RunAttribute("UpdateTargetBindings"); driver:RunAttribute("ApplyLayer")
+	Check("ground: Cross shoots before", driver.bindings.PAD1, "CLICK GamepadXIVCrossShoot:LeftButton")
+	local rain, rainFn = RunButton(S.ActionPre, { action = 205 })
+	local bolt, boltFn = RunButton(S.ActionPre, { action = 206 })
+	rainFn(rain, "LeftButton", true)
+	Check("ground: the press makes Cross place the spot", driver.bindings.PAD1, "CAMERAORSELECTORMOVE")
+	Check("ground: the clock starts", groundTicker.attrs["fc-tick"], 0)
+	channelFn(driver, "fcchannel", 1)
+	Check("ground: channeling gives Cross back", driver.bindings.PAD1, "CLICK GamepadXIVCrossShoot:LeftButton")
+	channelFn(driver, "fcchannel", 0)
+	rainFn(rain, "LeftButton", true)
+	boltFn(bolt, "LeftButton", true)
+	Check("ground: another slot gives Cross back", driver.bindings.PAD1, "CLICK GamepadXIVCrossShoot:LeftButton")
+	rainFn(rain, "LeftButton", true)
+	for _ = 1, 25 do
+		driver:RunAttribute("GroundTick")
+	end
+	Check("ground: still placing before the time is up", driver.bindings.PAD1, "CAMERAORSELECTORMOVE")
+	Check("ground: the clock stops at the time", driver:RunAttribute("GroundTick"), false)
+	Check("ground: the time gives Cross back", driver.bindings.PAD1, "CLICK GamepadXIVCrossShoot:LeftButton")
+	unitsThatExist.combat = nil
+	rainFn(rain, "LeftButton", true)
+	Check("ground: out of a fight the watcher does it", driver.bindings.PAD1, "CLICK GamepadXIVCrossShoot:LeftButton")
+	driver.attrs["fc-spellTargeting"] = 2
+	fightFn(driver, "fccombat", 1)
+	Check("ground: a spot picked as the fight starts gets the clock", driver.attrs["fc-groundTicks"], 0)
+	fightFn(driver, "fccombat", 0)
+	Check("ground: the fight's end leaves it to the watcher", driver.attrs["fc-groundTicks"], nil)
+	driver.attrs["fc-spellTargeting"] = 0
+	driver.attrs["fc-ground-spell-205"] = nil
+	driver.attrs["fc-crossEnemy"] = nil
+	unitsThatExist.target = nil
+	driver:RunAttribute("UpdateTargetBindings"); driver:RunAttribute("ApplyLayer")
+end
 
 -- Hunters and warlocks keep Forever's pet chords free.
 driver.attrs["fc-petChords"] = 1

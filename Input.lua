@@ -1495,16 +1495,127 @@ local function ReleaseLostTriggers()
 	end
 end
 
+-- Spells that wait for a spot on the ground, so a press in a fight can make Cross place it (the
+-- driver's SetGroundPending). There is no call that tells, so the addon learns them as you use them
+-- (a spot picked right after a crossbar press) and starts with these, by their English names.
+local GROUND_SEED = { ["Rain of Fire"] = true, ["Blizzard"] = true, ["Flamestrike"] = true,
+	["Hurricane"] = true, ["Volley"] = true, ["Flare"] = true, ["Distract"] = true }
+
+local function SpellName(spellID)
+	local ok, name = pcall(function()
+		return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)) or (GetSpellInfo and (GetSpellInfo(spellID)))
+	end)
+	return ok and type(name) == "string" and name or nil
+end
+
+-- The spell an action slot casts: its own, or a macro's.
+local function SlotSpell(slot)
+	local ok, actionType, id, subType = pcall(GetActionInfo, slot)
+	if not ok or not actionType then
+		return
+	end
+	if actionType == "spell" then
+		return id, actionType, id
+	elseif actionType == "macro" then
+		local okMacro, spell = pcall(GetMacroSpell, id)
+		spell = okMacro and spell or (subType == "spell" and id) or nil
+		return spell, actionType, id
+	end
+	return nil, actionType, id
+end
+
+local function IsGroundSpell(spellID)
+	if not spellID then
+		return false
+	end
+	local learned = ns.db and ns.db.groundSpells or {}
+	local name = SpellName(spellID)
+	return learned[spellID] or (name and (learned[name] or GROUND_SEED[name])) or false
+end
+
+local groundKeys = {}
+local groundDirty = true
+-- Marks, on the driver, what each slot holding a ground spell gives GetActionInfo. Out of combat.
+function ns.ApplyGroundSlots()
+	if not driver or InCombatLockdown() then
+		groundDirty = true
+		return
+	end
+	groundDirty = false
+	local keys = {}
+	for slot = 1, 1000 do
+		local spell, actionType, id = SlotSpell(slot)
+		if spell and IsGroundSpell(spell) then
+			keys["fc-ground-" .. tostring(actionType) .. "-" .. tostring(id)] = true
+		end
+	end
+	for key in pairs(groundKeys) do
+		if not keys[key] then
+			driver:SetAttribute(key, nil)
+		end
+	end
+	for key in pairs(keys) do
+		driver:SetAttribute(key, 1)
+	end
+	groundKeys = keys
+end
+
+local function LearnGroundSpell()
+	local slot = ns.lastCastSlot
+	if not slot or not ns.lastCastTime or GetTime() - ns.lastCastTime > 1 or not ns.db then
+		return
+	end
+	local spell = SlotSpell(slot)
+	if not spell or IsGroundSpell(spell) then
+		return
+	end
+	ns.db.groundSpells = ns.db.groundSpells or {}
+	ns.db.groundSpells[spell] = true
+	local name = SpellName(spell)
+	if name then
+		ns.db.groundSpells[name] = true
+	end
+	ns.PlayLog("placing: learned", tostring(name or spell))
+	ns.ApplyGroundSlots()
+end
+
 local function CreateGroundTargetWatcher()
 	local watcher = CreateFrame("Frame")
-	local applied = 0
+	local applied, seen = 0, 0
+	local pendingApply
+	watcher:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+	watcher:RegisterEvent("UPDATE_MACROS")
+	watcher:RegisterEvent("SPELLS_CHANGED")
+	watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+	watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+	watcher:SetScript("OnEvent", function(_, event)
+		groundDirty = true
+		if not pendingApply then
+			pendingApply = true
+			C_Timer.After(event == "PLAYER_REGEN_ENABLED" and 0 or 0.5, function()
+				pendingApply = nil
+				ns.ApplyGroundSlots()
+			end)
+		end
+	end)
 	watcher:SetScript("OnUpdate", function()
 		if driver and not InCombatLockdown() then
 			ReleaseLostTriggers()
 		end
 		local ok, targeting = pcall(TargetingKind)
 		targeting = ok and targeting or 0
-		if targeting == applied or InCombatLockdown() or not driver then
+		if targeting == 2 and seen ~= 2 then
+			LearnGroundSpell()
+		end
+		seen = targeting
+		if InCombatLockdown() or not driver then
+			return
+		end
+		if groundDirty then
+			ns.ApplyGroundSlots()
+		end
+		-- The driver's value, which a press in a fight may have set, is what is compared.
+		if targeting == applied and targeting == (driver:GetAttribute("fc-spellTargeting") or 0) then
 			return
 		end
 		if targeting == 1 and applied == 0 then
@@ -2570,8 +2681,14 @@ local function SetupLootDetails(lootFrame)
 		header:SetText("Currently equipped")
 	end
 
+	-- The roll you are on: the combat roll picker's while it is open, else the one selected in
+	-- Forever's window (D-pad up and down move it), else the oldest still open.
 	local function CurrentRoll()
-		local rollID = lootFrame.rollID
+		local rollID = ns.PickedLootRoll and ns.PickedLootRoll()
+		if rollID and GetLootRollItemLink(rollID) then
+			return rollID
+		end
+		rollID = ns.SelectedLootRoll()
 		if rollID and GetLootRollItemLink(rollID) then
 			return rollID
 		end
@@ -2582,13 +2699,51 @@ local function SetupLootDetails(lootFrame)
 		end
 	end
 
+	-- A gold frame around that roll's row in the window. It is the addon's own frame, only placed on
+	-- Forever's row, so the window's own code is left alone.
+	local highlight = CreateFrame("Frame", nil, lootFrame, "BackdropTemplate")
+	highlight:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 4 })
+	highlight:SetBackdropColor(1, 0.82, 0, 0.12)
+	highlight:SetBackdropBorderColor(1, 0.82, 0, 1)
+	highlight:Hide()
+	local function RowFor(rollID)
+		local box = lootFrame.ScrollBox
+		local ok, frames = pcall(function() return box and box.GetFrames and box:GetFrames() end)
+		for _, row in ipairs(ok and frames or {}) do
+			if row.rollID == rollID and row:IsVisible() then
+				return row
+			end
+		end
+		local found
+		pcall(function()
+			found = box:FindFrameByPredicate(function(frame) return frame.rollID == rollID end)
+		end)
+		return found and found:IsVisible() and found or nil
+	end
+	local function PlaceHighlight(rollID)
+		local row = rollID and lootFrame:IsShown() and RowFor(rollID)
+		if not row then
+			if rollID and lootFrame:IsShown() then
+				ns.PlayLog("loot roll: no row found for", tostring(rollID))
+			end
+			highlight:Hide()
+			return
+		end
+		highlight:ClearAllPoints()
+		highlight:SetPoint("TOPLEFT", row, "TOPLEFT", -3, 3)
+		highlight:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 3, -3)
+		highlight:SetFrameLevel(row:GetFrameLevel() + 10)
+		highlight:Show()
+	end
+
 	local function Refresh()
 		itemTip:Hide()
 		for _, tip in ipairs(compareTips) do
 			tip:Hide()
 		end
-		local rollID = lootFrame:IsShown() and ns.db.lootDetails and CurrentRoll()
-		if not rollID then
+		local rollID = lootFrame:IsShown() and CurrentRoll()
+		PlaceHighlight(rollID)
+		if not (rollID and ns.db.lootDetails) then
 			return
 		end
 		itemTip:SetOwner(lootFrame, "ANCHOR_NONE")
@@ -2617,8 +2772,20 @@ local function SetupLootDetails(lootFrame)
 	events:RegisterEvent("START_LOOT_ROLL")
 	events:RegisterEvent("CANCEL_LOOT_ROLL")
 	events:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+	-- An item's equip effects (healing, spell power and so on) load after the tooltip is first set.
+	-- Only the game's own tooltip refreshes for them, so ours rebuild when that data arrives.
+	events:RegisterEvent("TOOLTIP_DATA_UPDATE")
 	events:SetScript("OnEvent", function(_, event, rollID)
-		if event == "START_LOOT_ROLL" then
+		if event == "TOOLTIP_DATA_UPDATE" then
+			local dataID = rollID
+			for _, tip in ipairs({ itemTip, compareTips[1], compareTips[2] }) do
+				if tip:IsShown() and (not dataID or (tip.HasDataInstanceID and tip:HasDataInstanceID(dataID))) then
+					Refresh()
+					return
+				end
+			end
+			return
+		elseif event == "START_LOOT_ROLL" then
 			tinsert(activeRolls, rollID)
 		elseif event == "CANCEL_LOOT_ROLL" then
 			tDeleteItem(activeRolls, rollID)
@@ -2630,6 +2797,32 @@ local function SetupLootDetails(lootFrame)
 		C_Timer.After(0.1, Refresh)
 	end)
 	lootFrame:HookScript("OnHide", Refresh)
+	-- Forever moves the selection without an event, so the shown roll and its row are checked often.
+	local shownRoll, shownRow, wait = nil, nil, 0
+	events:SetScript("OnUpdate", function(_, elapsed)
+		wait = wait - elapsed
+		if wait > 0 or not lootFrame:IsShown() then
+			return
+		end
+		wait = 0.1
+		local rollID = CurrentRoll()
+		local row = rollID and RowFor(rollID)
+		if rollID ~= shownRoll or row ~= shownRow then
+			shownRoll, shownRow = rollID, row
+			Refresh()
+		end
+	end)
+end
+
+-- The roll selected in Forever's roll window, read from the window without changing it.
+function ns.SelectedLootRoll()
+	local frame = GamepadGroupLootRollFrame
+	local rolls = frame and frame.waitingRolls
+	local index = frame and frame.selectedRollIndex
+	if type(rolls) == "table" and #rolls > 0 then
+		index = math.max(1, math.min(tonumber(index) or 1, #rolls))
+		return rolls[index] and rolls[index].rollID
+	end
 end
 
 -- WoW's own setting that compares an item with what you wear on every item tooltip, without holding Shift.
@@ -2680,6 +2873,9 @@ function ns.CreateInput()
 	driver:SetAttribute("_onstate-fcraid", S.OnStateRaid)
 	driver:SetAttribute("UpdateForm", S.UpdateForm)
 	driver:SetAttribute("_onstate-fcform", S.OnStateForm)
+	driver:SetAttribute("SetGroundPending", S.SetGroundPending)
+	driver:SetAttribute("GroundTick", S.GroundTick)
+	driver:SetAttribute("_onstate-fcchannel", S.OnStateChannel)
 
 	driver:SetAttribute("fc-off", 1)
 	driver:SetAttribute("fc-vehicle", 0)
@@ -2785,6 +2981,12 @@ function ns.CreateInput()
 	holdTicker:SetAttribute("fc-tick", 1)
 	holdTicker:SetAttribute("_onattributechanged", S.HoldTickerAttribute)
 	RegisterAttributeDriver(holdTicker, "fc-tick", 1)
+	local groundTicker = CreateFrame("Frame", "GamepadXIVGroundTicker", driver, "SecureHandlerAttributeTemplate")
+	SecureHandlerSetFrameRef(groundTicker, "driver", driver)
+	SecureHandlerSetFrameRef(driver, "groundTicker", groundTicker)
+	groundTicker:SetAttribute("fc-tick", 1)
+	groundTicker:SetAttribute("_onattributechanged", S.GroundTickerAttribute)
+	RegisterAttributeDriver(groundTicker, "fc-tick", 1)
 	CreateCycle("GamepadXIVPartyPrev", -1, false)
 	CreateCycle("GamepadXIVPartyNext", 1, false)
 	CreateCycle("GamepadXIVRaidPrev", -1, true)
@@ -2820,8 +3022,11 @@ function ns.CreateInput()
 			SecureHandlerWrapScript(cast, "OnClick", cast, S.ActionPre, S.ActionPost)
 			cast:HookScript("OnClick", OnClearSlotPressed)
 			local index = i
-			cast:HookScript("OnClick", function(_, _, down)
+			cast:HookScript("OnClick", function(self, _, down)
 				ns.ShowPress(row, index, down)
+				if down then
+					ns.lastCastSlot, ns.lastCastTime = self:GetAttribute("action"), GetTime()
+				end
 			end)
 		end
 	end
@@ -2974,6 +3179,7 @@ function ns.CreateInput()
 	RegisterStateDriver(driver, "fcenemy", "[@softinteract,exists] 0; [@target,harm,nodead] 1; 0")
 	RegisterStateDriver(driver, "fcmounted", "[mounted] 1; 0")
 	RegisterStateDriver(driver, "fccombat", "[combat] 1; 0")
+	RegisterStateDriver(driver, "fcchannel", "[channeling] 1; 0")
 	RegisterStateDriver(driver, "fcmove", "[flying][swimming] 1; 0")
 	RegisterStateDriver(driver, "fcform", ns.FormConditions())
 	RegisterStateDriver(driver, "fcvehicle", "[overridebar][vehicleui][possessbar] 1; 0")

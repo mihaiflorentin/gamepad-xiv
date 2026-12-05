@@ -3,6 +3,14 @@ local _, ns = ...
 -- Generated from CHANGELOG.md by tools/make_changelog.py. Do not edit; run the script instead.
 -- Newest first. Each line is { kind, text }: "h" a section, "-" an entry, "--" a sub-entry.
 ns.CHANGELOG = {
+	{ version = "v0.1.37", lines = {
+		{ "h", "New" },
+		{ "-", "The loot roll you have selected has a gold frame in the roll window." },
+		{ "h", "Fixes" },
+		{ "-", "The loot roll tooltip shows an item's bonus effects, such as healing." },
+		{ "-", "With several loot rolls up, the item tooltip shows the roll you have selected, not always the first." },
+		{ "-", "Attempted fix: in a fight, Cross should now place ground spells such as Rain of Fire instead of shooting or attacking your target." },
+	} },
 	{ version = "v0.1.36", lines = {
 		{ "h", "Fixes" },
 		{ "-", "Picking the druid form you're already in shifts you back to caster form again." },

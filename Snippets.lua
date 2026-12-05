@@ -499,6 +499,13 @@ S.EndEdit = [[
 
 -- Entering combat always ends edit mode, even with no addon code able to touch the frames.
 S.OnStateCombat = [[
+	-- A spot picked as the fight starts: the watcher can't drop it in the fight, so the ground clock does.
+	if newstate == 1 and (self:GetAttribute("fc-spellTargeting") or 0) > 0 and not self:GetAttribute("fc-groundTicks") then
+		self:SetAttribute("fc-groundTicks", 0)
+		self:GetFrameRef("groundTicker"):SetAttribute("fc-tick", 0)
+	elseif newstate == 0 then
+		self:SetAttribute("fc-groundTicks", nil)
+	end
 	if newstate == 1 and self:GetAttribute("fc-editing") == 1 then
 		self:RunAttribute("EndEdit")
 	end
@@ -592,8 +599,17 @@ S.ActionPre = [[
 	if driver:GetAttribute("fc-clear") ~= 0 or driver:GetAttribute("fc-editing") == 1 then
 		return
 	end
-	-- A flyout opens the controller picker instead of Blizzard's mouse list.
 	local actionType, flyoutID = GetActionInfo(self:GetAttribute("action"))
+	-- In a fight, a ground spell makes Cross place its spot, see S.SetGroundPending; any other slot
+	-- replaces a spot still being picked, so Cross goes back.
+	if PlayerInCombat() then
+		if driver:GetAttribute("fc-ground-" .. tostring(actionType) .. "-" .. tostring(flyoutID)) == 1 then
+			driver:RunAttribute("SetGroundPending", true)
+		elseif driver:GetAttribute("fc-groundTicks") then
+			driver:RunAttribute("SetGroundPending", false)
+		end
+	end
+	-- A flyout opens the controller picker instead of Blizzard's mouse list.
 	if actionType == "flyout" then
 		driver:RunAttribute("OpenFlyout", flyoutID)
 		return false
@@ -608,6 +624,52 @@ S.ActionPre = [[
 		return
 	end
 	return nil, "soft"
+]]
+
+-- Driver: a spell from the crossbar that waits for a spot on the ground, in a fight. Input.lua's
+-- watcher makes Cross place the spot, but bindings can't change from there in combat, so the press
+-- does it here, for the spells Input.lua has marked (fc-ground-<type>-<id>). Nothing secure sees the
+-- spot placed, so Cross goes back when the spell channels, another slot is used, or after 25 ticks
+-- of the ground clock (about 5 seconds).
+S.SetGroundPending = [[
+	local on = ...
+	if on then
+		self:SetAttribute("fc-groundTicks", 0)
+		self:SetAttribute("fc-spellTargeting", 2)
+		self:GetFrameRef("groundTicker"):SetAttribute("fc-tick", 0)
+	else
+		self:SetAttribute("fc-groundTicks", nil)
+		self:SetAttribute("fc-spellTargeting", 0)
+	end
+	self:RunAttribute("UpdateTargetBindings")
+	self:RunAttribute("ApplyLayer")
+]]
+
+S.OnStateChannel = [[
+	if newstate == 1 and self:GetAttribute("fc-groundTicks") then
+		self:RunAttribute("SetGroundPending", false)
+	end
+]]
+
+-- Driver, on each tick of the ground clock: returns whether it goes on.
+S.GroundTick = [[
+	local ticks = self:GetAttribute("fc-groundTicks")
+	if not ticks then
+		return false
+	end
+	if ticks >= 25 then
+		self:RunAttribute("SetGroundPending", false)
+		return false
+	end
+	self:SetAttribute("fc-groundTicks", ticks + 1)
+	return true
+]]
+
+-- The ground clock, like the hold clock below.
+S.GroundTickerAttribute = [[
+	if name == "fc-tick" and value == 1 and self:GetFrameRef("driver"):RunAttribute("GroundTick") then
+		self:SetAttribute("fc-tick", 0)
+	end
 ]]
 
 S.ActionPost = [[

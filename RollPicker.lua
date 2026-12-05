@@ -32,10 +32,9 @@ local function ShownRollFrame()
 	end
 end
 
--- The roll to pick for: the one in Forever's window, else the newest still open.
+-- The roll to pick for: the one selected in Forever's window, else the newest still open.
 local function CurrentRoll()
-	local frame = ShownRollFrame()
-	local id = frame and frame.rollID
+	local id = ns.SelectedLootRoll and ns.SelectedLootRoll()
 	if id and GetLootRollItemLink(id) then
 		return id
 	end
@@ -49,6 +48,11 @@ local function CurrentRoll()
 		end
 	end
 	return best
+end
+
+-- The roll the open picker rolls on, so the item tooltip shows the same one.
+function ns.PickedLootRoll()
+	return picker and picker:IsShown() and pickedRoll or nil
 end
 
 function ns.RollPickerShown()

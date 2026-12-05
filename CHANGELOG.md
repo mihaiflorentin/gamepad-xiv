@@ -1,5 +1,17 @@
 # Gamepad XIV
 
+## v0.1.37
+
+### New
+
+- The loot roll you have selected has a gold frame in the roll window.
+
+### Fixes
+
+- The loot roll tooltip shows an item's bonus effects, such as healing.
+- With several loot rolls up, the item tooltip shows the roll you have selected, not always the first.
+- Attempted fix: in a fight, Cross should now place ground spells such as Rain of Fire instead of shooting or attacking your target.
+
 ## v0.1.36
 
 ### Fixes

@@ -926,6 +926,7 @@ local function InitDB()
 	GamepadXIVDB.startKeyLog = nil
 	GamepadXIVDB.formLog = nil -- left by a temporary debug session
 	GamepadXIVDB.backLog = nil -- left by the Back button debug sessions
+	GamepadXIVDB.lfgNotes = nil -- the listing note list, removed: the game's note box can only be typed in
 	-- Themes that were removed fall back to Round.
 	local removed = { sleek = true, rounded = true, slate = true, halo = true, neon = true, glass = true }
 	if removed[GamepadXIVDB.theme] then

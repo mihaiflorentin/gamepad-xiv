@@ -2721,8 +2721,6 @@ local function PostListing()
 	if update and not state.commentEdited then
 		state.CopyComment() -- an update sends the box's text: keep the listed note in it
 	end
-	local _, noteBox = state.CommentBox()
-	local note = noteBox and Plain(noteBox:GetText(), "") or ""
 	ns.Trail(update and "lfg filter: C_LFGList.UpdateListing" or "lfg filter: C_LFGList.CreateListing")
 	local ok, result = pcall(update and C_LFGList.UpdateListing or C_LFGList.CreateListing, data)
 	Log(update and "update listing" or "create listing", #ids, "activities", ok and ("returned " .. tostring(result)) or ("failed: " .. tostring(result)))
@@ -2731,7 +2729,6 @@ local function PostListing()
 		return
 	end
 	state.commentEdited = nil
-	state.RememberNote(note)
 	if not IsInGroup() and not update then
 		ns.Print("You are listed: groups looking for players can see you and invite you.")
 	end
@@ -2797,38 +2794,6 @@ function state.CommentValue()
 	return (state.commentEdited and listed and "|cffffaa55" or "|cffdddddd") .. text .. "|r"
 end
 
--- The last notes you listed with, newest first, shown under the note box to type again: the game
--- empties its box (joining a group does) and addons can't fill it.
-state.NOTES_KEPT = 5
-function state.RememberNote(text)
-	text = strtrim(((text or ""):gsub("[\r\n]+", " ")))
-	if text == "" or not ns.db then
-		return
-	end
-	local notes = ns.db.lfgNotes or {}
-	for index = #notes, 1, -1 do
-		if notes[index]:lower() == text:lower() then -- the same note again moves to the top
-			table.remove(notes, index)
-		end
-	end
-	table.insert(notes, 1, text)
-	while #notes > state.NOTES_KEPT do
-		table.remove(notes)
-	end
-	ns.db.lfgNotes = notes
-end
-function state.RecentNotesText()
-	local notes = ns.db and ns.db.lfgNotes or {}
-	if #notes == 0 then
-		return "|cff999999Your last notes show here once you list with one.|r"
-	end
-	local lines = { "|cffffd100Your last notes|r" }
-	for index, note in ipairs(notes) do
-		lines[#lines + 1] = "|cffaaaaaa" .. index .. ".|r  |cffdddddd" .. note .. "|r"
-	end
-	return table.concat(lines, "\n")
-end
-
 function state.EditComment()
 	if not CanEditListing() then
 		ns.Print("Only the group leader can list the group.")
@@ -2866,7 +2831,6 @@ function state.EditComment()
 	if not state.commentEdited then
 		state.CopyComment()
 	end
-	state.RememberNote(state.ListedComment()) -- the listed note, before the game empties the box
 	if not state.commentHome then
 		local points = {}
 		for index = 1, scroll:GetNumPoints() do
@@ -2878,7 +2842,6 @@ function state.EditComment()
 	if not plate then
 		return
 	end
-	plate.recent:SetText(state.RecentNotesText())
 	plate:Show()
 	state.commentLent = true
 	local ok, err = pcall(function()
@@ -4494,12 +4457,6 @@ local function BuildListing(content)
 	plate.keys = Text(plate, "GameFontHighlightSmall")
 	plate.keys:SetPoint("BOTTOM", 0, 10)
 	plate.keys:SetText(Hint("{PAD1} Done     {PAD4} List with this note"))
-	plate.recent = Text(plate, "GameFontHighlightSmall")
-	plate.recent:SetPoint("BOTTOMLEFT", plate, "BOTTOMLEFT", 24, 34)
-	plate.recent:SetPoint("RIGHT", plate, "RIGHT", -24, 0)
-	plate.recent:SetJustifyH("LEFT")
-	plate.recent:SetJustifyV("BOTTOM")
-	plate.recent:SetSpacing(3)
 	plate:Hide()
 	listing:HookScript("OnHide", function() state.ReturnCommentSoon() end)
 	window.commentPlate = plate
