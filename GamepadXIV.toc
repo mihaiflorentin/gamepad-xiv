@@ -30,6 +30,7 @@ ChatHistory.lua
 MessagesEditor.lua
 ChatBox.lua
 RollPicker.lua
+LootRollers.lua
 MenuWrap.lua
 Sounds.lua
 Items.lua

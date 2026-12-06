@@ -2748,7 +2748,9 @@ local function SetupLootDetails(lootFrame)
 		end
 		itemTip:SetOwner(lootFrame, "ANCHOR_NONE")
 		itemTip:ClearAllPoints()
-		itemTip:SetPoint("TOPRIGHT", lootFrame, "TOPLEFT", -8, 0)
+		-- Beyond the loot roll players list, when it is on the window's left (LootRollers.lua).
+		local shift = ns.LootRollers and ns.LootRollers.LeftWidth() or 0
+		itemTip:SetPoint("TOPRIGHT", lootFrame, "TOPLEFT", -8 - shift, 0)
 		itemTip:SetLootRollItem(rollID)
 		itemTip:Show()
 

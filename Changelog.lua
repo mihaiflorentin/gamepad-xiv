@@ -3,6 +3,12 @@ local _, ns = ...
 -- Generated from CHANGELOG.md by tools/make_changelog.py. Do not edit; run the script instead.
 -- Newest first. Each line is { kind, text }: "h" a section, "-" an entry, "--" a sub-entry.
 ns.CHANGELOG = {
+	{ version = "v0.1.38", lines = {
+		{ "h", "New" },
+		{ "-", "The loot roll window lists who is rolling on each item, with their class, roll and pick." },
+		{ "h", "Fixes" },
+		{ "-", "When a selected party member is mind controlled, the D-pad can select party members again." },
+	} },
 	{ version = "v0.1.37", lines = {
 		{ "h", "New" },
 		{ "-", "The loot roll you have selected has a gold frame in the roll window." },

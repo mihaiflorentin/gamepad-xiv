@@ -70,6 +70,9 @@ local function Close(why)
 	end
 	pickedRoll = nil
 	confirmPass = nil
+	if ns.LootRollers then
+		ns.LootRollers.Refresh()
+	end
 end
 
 local function Choice(key, label, allowed)
@@ -193,6 +196,10 @@ function ns.OpenRollPicker()
 	end
 	picker:Show()
 	Draw()
+	-- Who is rolling on it, beside the picker (LootRollers.lua).
+	if ns.LootRollers then
+		ns.LootRollers.Refresh()
+	end
 	Log("opened for", tostring(rollID), "reads buttons", tostring(picker.IsGamePadButtonEnabled and picker:IsGamePadButtonEnabled()),
 		"window protected", tostring(frame and frame.IsProtected and frame:IsProtected()))
 	return true

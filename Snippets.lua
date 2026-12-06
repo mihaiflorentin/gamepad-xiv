@@ -1596,6 +1596,10 @@ S.ReturnToGroupUnit = [[
 	if UnitExists("target") and SecureCmdOptionParse("[@target,harm] 1") ~= "1" then
 		return false
 	end
+	-- A mind controlled member is hostile: going back to them would pick them again on every press.
+	if SecureCmdOptionParse("[@" .. lastUnit .. ",harm] 1") == "1" then
+		return false
+	end
 	self:RunAttribute("SelectGroupUnit", lastUnit)
 	return true
 ]]

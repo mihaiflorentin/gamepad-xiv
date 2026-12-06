@@ -1,5 +1,15 @@
 # Gamepad XIV
 
+## v0.1.38
+
+### New
+
+- The loot roll window lists who is rolling on each item, with their class, roll and pick.
+
+### Fixes
+
+- When a selected party member is mind controlled, the D-pad can select party members again.
+
 ## v0.1.37
 
 ### New

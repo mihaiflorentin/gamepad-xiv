@@ -1585,6 +1585,12 @@ do
 		unitsThatExist.target = nil
 		cycleFn(cycle, "LeftButton", true)
 		Check("cycle hard: no target, back to the last member", cycle.attrs.unit, "raid3")
+		-- raid3 is mind controlled while targeted: hostile, so the press moves on instead of
+		-- going back to raid3 every time.
+		unitsThatExist.target, unitsThatExist.raid3 = "enemy", "enemy"
+		cycleFn(cycle, "LeftButton", true)
+		Check("cycle hard: a mind controlled member is stepped past", cycle.attrs.unit, "raid1")
+		unitsThatExist.raid3 = true
 		unitsThatExist.target = true
 		driver.attrs["fc-partyTargeting"] = "soft"
 		Check("cycle soft: no return step", driver:RunAttribute("ReturnToGroupUnit"), false)
